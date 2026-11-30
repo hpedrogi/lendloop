@@ -80,6 +80,17 @@ your `clerkId` from that table (Convex dashboard → Data → users) and run:
 npx convex run users:setRole '{"clerkId":"user_...","role":"admin"}'
 ```
 
+To fill a dev deployment with demo data (two neighbors, eight tools and one loan per lifecycle
+status, including an overdue one for the reminder workflow):
+
+```bash
+npx convex run seed:seedDemoData    # no-op if the demo data already exists
+npx convex run seed:clearDemoData   # removes the demo users and everything attached to them
+```
+
+Demo users have `seed_` clerkIds, which Clerk never issues, so nobody can sign in as them. Dates
+are relative to the day you run the seed.
+
 ### Troubleshooting sign-in
 
 After sign-in, `UserSyncProvider` (`components/providers/UserSync.tsx`) calls
