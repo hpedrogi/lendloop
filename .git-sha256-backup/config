@@ -1,0 +1,11 @@
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+[remote "origin"]
+	url = git@github-personal:hpedrogi/lendloop.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[user]
+	name = Pedro gregorio
+	email = hpedro.gi@gmail.com

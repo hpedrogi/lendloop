@@ -1,0 +1,10 @@
+convex/_generated
+.next
+coverage
+package-lock.json
+n8n/workflows/*.json
+
+# Agent tooling and design mockups: not app source (base/*.html is not even valid HTML for Prettier).
+.agents
+.claude
+base

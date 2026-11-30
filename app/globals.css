@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens from base/DESIGN.md ("LendLoop Modern Craft"). Components use
+ * these semantic names (bg-canvas, text-ink-muted, bg-primary...) so a palette
+ * change happens here only, never in markup.
+ */
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+@theme {
+  /* Surfaces and neutrals (slate ink instead of pure black). */
+  --color-canvas: #f8fafc;
+  --color-card: #ffffff;
+  --color-muted: #f1f5f9;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+  --color-ink: #0f172a;
+  --color-ink-muted: #334155;
+  --color-ink-subtle: #64748b;
+
+  /* Brand. */
+  --color-primary: #0f766e;
+  --color-primary-hover: #0d655e;
+  --color-primary-fixed: #9cf2e8;
+  --color-primary-fixed-dim: #80d5cb;
+  --color-on-primary: #ffffff;
+  --color-secondary: #059669;
+  --color-secondary-container: #82f5c1;
+  --color-on-secondary-container: #00714e;
+  --color-tertiary: #0284c7;
+
+  /* Dark editorial hero used on the public landing. */
+  --color-hero: #0d2122;
+  --color-hero-deep: #0a1819;
+  --color-hero-raised: #132d2f;
+  --color-on-hero-muted: #cbd5e1;
+  --color-on-hero-subtle: #94a3b8;
+
+  /* Status badges. */
+  --color-available-bg: #ecfdf5;
+  --color-available-fg: #047857;
+  --color-available-line: #a7f3d0;
+  --color-in-use-bg: #fffbeb;
+  --color-in-use-fg: #b45309;
+  --color-in-use-line: #fde68a;
+  --color-error: #ba1a1a;
+  --color-error-container: #ffdad6;
+  --color-on-error-container: #93000a;
+
+  /* Typography scale. "hero-title" is the editorial serif headline on the landing. */
+  --text-hero-title: 3.625rem;
+  --text-hero-title--line-height: 1.12;
+  --text-display: 3rem;
+  --text-display--line-height: 3.25rem;
+  --text-display--letter-spacing: -0.03em;
+  --text-display--font-weight: 600;
+  --text-headline-lg: 2rem;
+  --text-headline-lg--line-height: 2.375rem;
+  --text-headline-lg--letter-spacing: -0.025em;
+  --text-headline-lg--font-weight: 600;
+  --text-headline-md: 1.25rem;
+  --text-headline-md--line-height: 1.625rem;
+  --text-headline-md--letter-spacing: -0.015em;
+  --text-headline-md--font-weight: 600;
+  --text-headline-sm: 1rem;
+  --text-headline-sm--line-height: 1.375rem;
+  --text-headline-sm--letter-spacing: -0.01em;
+  --text-headline-sm--font-weight: 600;
+  --text-label-sm: 0.6875rem;
+  --text-label-sm--line-height: 0.875rem;
+  --text-label-sm--letter-spacing: 0.03em;
+  --text-label-sm--font-weight: 600;
+
+  /* Elevation: hairlines first, ambient shadow only for floating surfaces. */
+  --shadow-popover: 0 10px 25px -5px rgb(15 23 42 / 0.06), 0 8px 10px -6px rgb(15 23 42 / 0.04);
+  --shadow-button-highlight: inset 0 1px 0 rgb(255 255 255 / 0.15);
+}
+
+/* One focus treatment for every interactive element keeps keyboard focus visible and consistent. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgb(15 118 110 / 0.15);
+  }
+}
+
+/* Same treatment on the dark hero, where the teal outline would lack contrast. */
+@utility focus-ring-inverse {
+  &:focus-visible {
+    outline: 2px solid var(--color-primary-fixed);
+    outline-offset: 2px;
+  }
+}
+
+@layer base {
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  /* Tailwind 4 resets buttons to cursor: default; restore the pointer so
+     buttons (e.g. Clerk's sign-in trigger) read as clickable on hover. */
+  button:not(:disabled):not([aria-disabled="true"]),
+  [role="button"]:not(:disabled):not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: rgb(15 118 110 / 0.2);
+  }
+}

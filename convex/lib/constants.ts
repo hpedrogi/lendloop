@@ -1,0 +1,79 @@
+// Single source of truth for domain enums: imported by the schema, the
+// Convex functions and the frontend, so a new value only needs adding here.
+
+export const TOOL_CATEGORIES = [
+  "power_tools",
+  "hand_tools",
+  "garden",
+  "kitchen",
+  "camping",
+  "cleaning",
+  "other",
+] as const;
+export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
+
+export const TOOL_CATEGORY_LABELS: Record<ToolCategory, string> = {
+  power_tools: "Power tools",
+  hand_tools: "Hand tools",
+  garden: "Garden",
+  kitchen: "Kitchen",
+  camping: "Camping",
+  cleaning: "Cleaning",
+  other: "Other",
+};
+
+export const TOOL_CONDITIONS = ["new", "good", "fair", "worn"] as const;
+export type ToolCondition = (typeof TOOL_CONDITIONS)[number];
+
+export const TOOL_CONDITION_LABELS: Record<ToolCondition, string> = {
+  new: "New",
+  good: "Good",
+  fair: "Fair",
+  worn: "Worn",
+};
+
+export const LOAN_STATUSES = [
+  "requested",
+  "approved",
+  "declined",
+  "returned",
+  "cancelled",
+] as const;
+export type LoanStatus = (typeof LOAN_STATUSES)[number];
+
+export const USER_ROLES = ["user", "admin"] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
+export const AUTOMATION_EVENT_TYPES = ["request_notification", "overdue_reminder"] as const;
+export type AutomationEventType = (typeof AUTOMATION_EVENT_TYPES)[number];
+
+export const AUTOMATION_EVENT_STATUSES = ["sent", "failed"] as const;
+export type AutomationEventStatus = (typeof AUTOMATION_EVENT_STATUSES)[number];
+
+// Upper bound for the signed-out landing page; it is a teaser, not a catalog.
+export const PUBLIC_TOOLS_LIMIT = 50;
+
+// Upper bound for the signed-in catalog. Text filters run on the client over
+// this bounded list; past this size the catalog would move to pagination.
+export const CATALOG_TOOLS_LIMIT = 100;
+
+// Loan dates are calendar days with no time zone. The server accepts a start
+// date as long as it is still "today" somewhere on Earth (UTC-12 is the
+// earliest offset), so a borrower late in the evening is never rejected.
+export const EARLIEST_UTC_OFFSET_MS = 12 * 60 * 60 * 1000;
+
+// Signed requests older than this are rejected to block replays.
+export const SIGNATURE_MAX_AGE_MS = 5 * 60 * 1000;
+
+// Stable codes carried by every ConvexError, so the UI can map them to
+// friendly messages without parsing error text.
+export const ERROR_CODES = [
+  "UNAUTHENTICATED",
+  "INVALID_IDENTITY",
+  "INVALID_INPUT",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "INVALID_TRANSITION",
+  "DATE_CONFLICT",
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];

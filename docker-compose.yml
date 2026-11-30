@@ -1,0 +1,45 @@
+name: lendloop
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: ./n8n/.env
+    volumes:
+      - n8n_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  n8n:
+    # Pinned on purpose: workflow JSON exported from one n8n version is not
+    # guaranteed to import cleanly into another.
+    image: docker.n8n.io/n8nio/n8n:2.48.8
+    restart: unless-stopped
+    env_file: ./n8n/.env
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      # Code nodes need Node's crypto module to verify and sign HMAC payloads.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      WEBHOOK_URL: http://localhost:5678/
+    ports:
+      - "127.0.0.1:5678:5678"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  n8n_data:
+  n8n_postgres_data:
