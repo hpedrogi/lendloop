@@ -122,3 +122,82 @@ describe("loans.requestLoan", () => {
     expect(loanId).toBeDefined();
   });
 });
+
+describe("loans.listBookedRanges", () => {
+  const FROM = "2026-11-26";
+
+  it("returns only the dates of approved loans that end on or after `from`", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, borrowerId, toolId } = await seed(t);
+    const loan = { toolId, borrowerId, lenderId: ownerId };
+    await createLoan(t, { ...loan, startDate: "2026-12-10", endDate: "2026-12-12" });
+    await createLoan(t, { ...loan, startDate: "2026-11-24", endDate: "2026-11-26" });
+    await createLoan(t, { ...loan, startDate: "2026-11-10", endDate: "2026-11-15" });
+
+    const ranges = await t
+      .withIdentity(BORROWER)
+      .query(api.loans.listBookedRanges, { toolId, from: FROM });
+
+    expect(ranges).toEqual(
+      expect.arrayContaining([
+        { startDate: "2026-12-10", endDate: "2026-12-12" },
+        { startDate: "2026-11-24", endDate: "2026-11-26" },
+      ]),
+    );
+    expect(ranges).toHaveLength(2);
+  });
+
+  it("returns no borrower, lender or loan ids", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, borrowerId, toolId } = await seed(t);
+    await createLoan(t, { toolId, borrowerId, lenderId: ownerId, ...RANGE });
+
+    const ranges = await t
+      .withIdentity(BORROWER)
+      .query(api.loans.listBookedRanges, { toolId, from: FROM });
+
+    expect(ranges.map((range) => Object.keys(range).sort())).toEqual([["endDate", "startDate"]]);
+  });
+
+  it.each(["requested", "declined", "returned", "cancelled"] as const)(
+    "ignores %s loans",
+    async (status) => {
+      const t = convexTest(schema, modules);
+      const { ownerId, borrowerId, toolId } = await seed(t);
+      await createLoan(t, { toolId, borrowerId, lenderId: ownerId, status, ...RANGE });
+
+      const ranges = await t
+        .withIdentity(BORROWER)
+        .query(api.loans.listBookedRanges, { toolId, from: FROM });
+
+      expect(ranges).toEqual([]);
+    },
+  );
+
+  it("rejects unauthenticated callers", async () => {
+    const t = convexTest(schema, modules);
+    const { toolId } = await seed(t);
+
+    await expect(t.query(api.loans.listBookedRanges, { toolId, from: FROM })).rejects.toThrow(
+      /UNAUTHENTICATED/,
+    );
+  });
+
+  it("rejects a malformed `from` date", async () => {
+    const t = convexTest(schema, modules);
+    const { toolId } = await seed(t);
+
+    await expect(
+      t.withIdentity(BORROWER).query(api.loans.listBookedRanges, { toolId, from: "2026-11-1" }),
+    ).rejects.toThrow(/INVALID_INPUT/);
+  });
+
+  it("rejects inactive tools as not found", async () => {
+    const t = convexTest(schema, modules);
+    const { toolId } = await seed(t, { isActive: false });
+
+    await expect(
+      t.withIdentity(BORROWER).query(api.loans.listBookedRanges, { toolId, from: FROM }),
+    ).rejects.toThrow(/NOT_FOUND/);
+  });
+});

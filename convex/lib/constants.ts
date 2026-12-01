@@ -57,6 +57,10 @@ export const PUBLIC_TOOLS_LIMIT = 50;
 // this bounded list; past this size the catalog would move to pagination.
 export const CATALOG_TOOLS_LIMIT = 100;
 
+// Upper bound for the booked ranges shown in the borrow calendar. Returned
+// loans leave the "approved" status, so a tool rarely has more than a few.
+export const BOOKED_RANGES_LIMIT = 100;
+
 // Loan dates are calendar days with no time zone. The server accepts a start
 // date as long as it is still "today" somewhere on Earth (UTC-12 is the
 // earliest offset), so a borrower late in the evening is never rejected.
