@@ -1,11 +1,12 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { DayPicker, labelDayButton, type DateRange, type Matcher } from "@daypicker/react";
+import { useMutation, useQuery } from "convex/react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api } from "@/convex/_generated/api";
 import { createBorrowRequestSchema, type BorrowRequestInput } from "@/lib/borrow-request-schema";
 import { getErrorCode, getErrorMessage } from "@/lib/errors";
-import { FIELD_CLASS, LABEL_CLASS } from "@/lib/form-styles";
+import { formatLocalIsoDate, fromLocalIsoDate, toLocalIsoDate } from "@/lib/local-date";
 import type { CatalogTool } from "@/lib/tool-filters";
 
 type FieldErrors = Partial<Record<keyof BorrowRequestInput, string>>;
@@ -30,6 +31,7 @@ export function BorrowRequestDialog({
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const requestLoan = useMutation(api.loans.requestLoan);
+  const bookedRanges = useQuery(api.loans.listBookedRanges, { toolId: tool._id, from: today });
   const [range, setRange] = useState<BorrowRequestInput>(initialRange);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -66,7 +68,16 @@ export function BorrowRequestDialog({
       await requestLoan({ toolId: tool._id, ...parsed.data });
       onSuccess(tool);
     } catch (error: unknown) {
-      console.error(JSON.stringify({ event: "loan_request_failed", code: getErrorCode(error) }));
+      const code = getErrorCode(error);
+      const log = JSON.stringify({ event: "loan_request_failed", code });
+      // A known code is a business rule the user can act on (e.g. booked
+      // dates) and is already shown in the dialog; only unexpected failures
+      // are errors worth surfacing in the console.
+      if (code === null) {
+        console.error(log);
+      } else {
+        console.warn(log);
+      }
       setSubmitError(getErrorMessage(error));
       setIsSubmitting(false);
     }
@@ -91,24 +102,14 @@ export function BorrowRequestDialog({
             The owner will approve or decline your dates.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <DateField
-            id={`${id}-start`}
-            label="Start date"
-            value={range.startDate}
-            min={today}
-            error={fieldErrors.startDate}
-            onChange={(startDate) => setRange((current) => ({ ...current, startDate }))}
-          />
-          <DateField
-            id={`${id}-end`}
-            label="End date"
-            value={range.endDate}
-            min={range.startDate || today}
-            error={fieldErrors.endDate}
-            onChange={(endDate) => setRange((current) => ({ ...current, endDate }))}
-          />
-        </div>
+        <DateRangeField
+          id={`${id}-dates`}
+          today={today}
+          range={range}
+          bookedRanges={bookedRanges}
+          error={fieldErrors.startDate ?? fieldErrors.endDate}
+          onChange={setRange}
+        />
         {submitError !== null && (
           <p
             role="alert"
@@ -139,43 +140,105 @@ export function BorrowRequestDialog({
   );
 }
 
-function DateField({
+type BookedRange = { startDate: string; endDate: string };
+
+function toDateRange({ startDate, endDate }: BorrowRequestInput): DateRange | undefined {
+  if (startDate === "") {
+    return undefined;
+  }
+  return {
+    from: fromLocalIsoDate(startDate),
+    to: endDate === "" ? undefined : fromLocalIsoDate(endDate),
+  };
+}
+
+function DateRangeField({
   id,
-  label,
-  value,
-  min,
+  today,
+  range,
+  bookedRanges,
   error,
   onChange,
 }: {
   id: string;
-  label: string;
-  value: string;
-  min: string;
+  today: string;
+  range: BorrowRequestInput;
+  bookedRanges: BookedRange[] | undefined;
   error: string | undefined;
-  onChange: (value: string) => void;
+  onChange: (range: BorrowRequestInput) => void;
 }) {
+  const legendId = `${id}-legend`;
   const errorId = `${id}-error`;
+  const booked: Matcher[] = (bookedRanges ?? []).map(({ startDate, endDate }) => ({
+    from: fromLocalIsoDate(startDate),
+    to: fromLocalIsoDate(endDate),
+  }));
+  const selected = toDateRange(range);
+
   return (
-    <div>
-      <label htmlFor={id} className={LABEL_CLASS}>
-        {label}
-      </label>
-      <input
-        id={id}
-        type="date"
-        required
-        value={value}
-        min={min}
-        onChange={(event) => onChange(event.target.value)}
-        aria-invalid={error !== undefined || undefined}
-        aria-describedby={error !== undefined ? errorId : undefined}
-        className={FIELD_CLASS}
+    <fieldset aria-describedby={error !== undefined ? errorId : undefined}>
+      <legend id={legendId} className="text-sm font-medium text-ink-muted">
+        Choose your dates
+      </legend>
+      <DayPicker
+        mode="range"
+        // Starting over on a click after a full range is chosen reads as
+        // "pick start, then end", instead of silently stretching the range.
+        resetOnSelect
+        // Booked days cannot be picked, and a range that would cross one
+        // resets instead of hiding a conflict the server would reject anyway.
+        excludeDisabled
+        selected={selected}
+        onSelect={(next) =>
+          onChange({
+            startDate: next?.from === undefined ? "" : toLocalIsoDate(next.from),
+            endDate: next?.to === undefined ? "" : toLocalIsoDate(next.to),
+          })
+        }
+        disabled={[{ before: fromLocalIsoDate(today) }, ...booked]}
+        modifiers={{ booked }}
+        modifiersClassNames={{ booked: "booked-day" }}
+        // Color alone does not reach screen reader users.
+        labels={{
+          labelDayButton: (date, modifiers) =>
+            modifiers.booked === true
+              ? `${labelDayButton(date, modifiers)}, already booked`
+              : labelDayButton(date, modifiers),
+        }}
+        startMonth={fromLocalIsoDate(today)}
+        defaultMonth={selected?.from ?? fromLocalIsoDate(today)}
+        aria-labelledby={legendId}
+        className="mx-auto mt-2 w-fit"
       />
+      <div className="mt-2 flex items-center justify-between gap-3 text-sm">
+        <p aria-live="polite">
+          {range.startDate === "" ? (
+            <span className="text-ink-subtle">Pick a start date.</span>
+          ) : (
+            <>
+              <span className="font-medium">{formatLocalIsoDate(range.startDate)}</span>
+              {" → "}
+              {range.endDate === "" ? (
+                <span className="text-ink-subtle">pick an end date</span>
+              ) : (
+                <span className="font-medium">{formatLocalIsoDate(range.endDate)}</span>
+              )}
+            </>
+          )}
+        </p>
+        <p className="flex items-center gap-1.5 text-xs text-ink-subtle">
+          <span
+            aria-hidden="true"
+            className="inline-block size-3 rounded-sm border border-in-use-line bg-in-use-bg"
+          />
+          {bookedRanges === undefined ? "Checking availability…" : "Booked"}
+        </p>
+      </div>
       {error !== undefined && (
         <p id={errorId} className="mt-1 text-xs text-error">
           {error}
         </p>
       )}
-    </div>
+    </fieldset>
   );
 }

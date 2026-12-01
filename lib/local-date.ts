@@ -6,3 +6,14 @@ export function toLocalIsoDate(date: Date): string {
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
+
+// Inverse of toLocalIsoDate: midnight of that calendar day in local time, so
+// a calendar widget shows the same day the server stored.
+export function fromLocalIsoDate(isoDate: string): Date {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+export function formatLocalIsoDate(isoDate: string): string {
+  return fromLocalIsoDate(isoDate).toLocaleDateString(undefined, { dateStyle: "medium" });
+}

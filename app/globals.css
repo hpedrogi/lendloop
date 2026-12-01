@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@daypicker/react/style.css";
 
 /*
  * Design tokens from base/DESIGN.md ("LendLoop Modern Craft"). Components use
@@ -113,4 +114,47 @@
   ::selection {
     background-color: rgb(15 118 110 / 0.2);
   }
+}
+
+/*
+ * Borrow calendar (DayPicker). Its stylesheet is unlayered, so these
+ * overrides are plain rules too: a Tailwind utility would lose to it.
+ */
+.rdp-root {
+  --rdp-accent-color: var(--color-primary);
+  --rdp-accent-background-color: var(--color-primary-fixed);
+  --rdp-day-height: 2.5rem;
+  --rdp-day-width: 2.5rem;
+  --rdp-day_button-height: 2.375rem;
+  --rdp-day_button-width: 2.375rem;
+}
+
+/* Booked days are disabled too; full opacity keeps the yellow readable. */
+.rdp-root .booked-day {
+  position: relative;
+  background-color: var(--color-in-use-bg);
+  color: var(--color-in-use-fg);
+  opacity: 1;
+}
+
+/*
+ * Hover hint for booked days. CSS-only because disabled buttons fire no mouse
+ * events and browsers disagree on showing `title` for them; screen readers get
+ * the same text from the day's label ("…, already booked").
+ */
+.rdp-root .booked-day:hover::after {
+  content: "Already booked";
+  position: absolute;
+  bottom: calc(100% + 0.25rem);
+  left: 50%;
+  z-index: 10;
+  transform: translateX(-50%);
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  background-color: var(--color-ink);
+  color: var(--color-card);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: nowrap;
+  pointer-events: none;
 }

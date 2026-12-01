@@ -29,6 +29,13 @@ const TENT: CatalogTool = {
   isOwnTool: false,
 };
 
+// The catalog and the borrow dialog's booked ranges share useQuery; only the
+// latter is called with a toolId.
+function mockQueries(tools: CatalogTool[]) {
+  vi.mocked(useQuery).mockImplementation(((_query: unknown, args: unknown) =>
+    typeof args === "object" && args !== null && "toolId" in args ? [] : tools) as typeof useQuery);
+}
+
 function mockSync(status: UserSyncStatus) {
   vi.mocked(useUserSync).mockReturnValue({ status, errorMessage: null, retry: vi.fn() });
 }
@@ -104,7 +111,7 @@ describe("ToolBrowser", () => {
     vi.mocked(useMutation).mockReturnValue(
       requestLoan as unknown as ReturnType<typeof useMutation>,
     );
-    vi.mocked(useQuery).mockReturnValue([DRILL]);
+    mockQueries([DRILL]);
 
     render(<ToolBrowser />);
     await userEvent.type(screen.getByLabelText("From"), "2099-12-01");
