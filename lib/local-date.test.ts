@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatLocalIsoDate, fromLocalIsoDate, toLocalIsoDate } from "./local-date";
+import {
+  formatLocalIsoDate,
+  formatTimestampDate,
+  fromLocalIsoDate,
+  toLocalIsoDate,
+} from "./local-date";
 
 describe("toLocalIsoDate", () => {
   it("formats the user's local calendar day with zero padding", () => {
@@ -22,5 +27,13 @@ describe("formatLocalIsoDate", () => {
     expect(formatLocalIsoDate("2026-12-01")).toBe(
       new Date(2026, 11, 1).toLocaleDateString(undefined, { dateStyle: "medium" }),
     );
+  });
+});
+
+describe("formatTimestampDate", () => {
+  it("formats the local calendar day of a moment in time", () => {
+    const moment = new Date(2026, 10, 30, 22, 15).getTime();
+
+    expect(formatTimestampDate(moment)).toBe(formatLocalIsoDate("2026-11-30"));
   });
 });

@@ -18,6 +18,7 @@ const DRILL: CatalogTool = {
   description: "18V with two batteries.",
   isAvailable: true,
   isOwnTool: false,
+  isOwnerTrusted: false,
 };
 const TENT: CatalogTool = {
   _id: "tent" as Id<"tools">,
@@ -27,6 +28,7 @@ const TENT: CatalogTool = {
   description: "Sleeps four.",
   isAvailable: false,
   isOwnTool: false,
+  isOwnerTrusted: false,
 };
 
 // The catalog and the borrow dialog's booked ranges share useQuery; only the

@@ -13,6 +13,7 @@ const TOOL: CatalogTool = {
   description: "18V with two batteries.",
   isAvailable: true,
   isOwnTool: false,
+  isOwnerTrusted: false,
 };
 
 describe("ToolCard", () => {
@@ -23,6 +24,14 @@ describe("ToolCard", () => {
     expect(screen.getByText("Power tools")).toBeInTheDocument();
     expect(screen.getByText("Good")).toBeInTheDocument();
     expect(screen.getByText("18V with two batteries.")).toBeInTheDocument();
+  });
+
+  it("shows the Trusted Lender badge only on tools of trusted owners", () => {
+    const { rerender } = render(<ToolCard tool={TOOL} onRequest={vi.fn()} />);
+    expect(screen.queryByText("Trusted Lender")).not.toBeInTheDocument();
+
+    rerender(<ToolCard tool={{ ...TOOL, isOwnerTrusted: true }} onRequest={vi.fn()} />);
+    expect(screen.getByText("Trusted Lender")).toBeInTheDocument();
   });
 
   it.each([

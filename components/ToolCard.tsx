@@ -1,5 +1,6 @@
 import { TOOL_CATEGORY_LABELS, TOOL_CONDITION_LABELS } from "@/convex/lib/constants";
 import type { CatalogTool } from "@/lib/tool-filters";
+import { TrustedLenderBadge } from "./TrustedLenderBadge";
 
 type ToolCardProps = {
   tool: CatalogTool;
@@ -16,6 +17,11 @@ export function ToolCard({ tool, onRequest }: ToolCardProps) {
         <AvailabilityBadge isAvailable={tool.isAvailable} />
       </div>
       <h2 className="mt-1 font-serif text-lg text-ink">{tool.name}</h2>
+      {tool.isOwnerTrusted && (
+        <div className="mt-2">
+          <TrustedLenderBadge />
+        </div>
+      )}
       <dl className="mt-3 flex-1 space-y-2 text-sm">
         <div className="flex gap-1.5">
           <dt className="text-ink-subtle">Condition:</dt>

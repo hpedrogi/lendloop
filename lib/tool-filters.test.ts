@@ -17,6 +17,7 @@ function makeTool(overrides: Partial<CatalogTool>): CatalogTool {
     description: "18V with two batteries.",
     isAvailable: true,
     isOwnTool: false,
+    isOwnerTrusted: false,
     ...overrides,
   };
 }

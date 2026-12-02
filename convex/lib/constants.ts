@@ -41,6 +41,15 @@ export const LOAN_STATUSES = [
 ] as const;
 export type LoanStatus = (typeof LOAN_STATUSES)[number];
 
+// Borrower-facing wording: "requested" reads better as "Pending" in the UI.
+export const LOAN_STATUS_LABELS: Record<LoanStatus, string> = {
+  requested: "Pending",
+  approved: "Approved",
+  declined: "Declined",
+  returned: "Returned",
+  cancelled: "Cancelled",
+};
+
 export const USER_ROLES = ["user", "admin"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
@@ -61,6 +70,33 @@ export const CATALOG_TOOLS_LIMIT = 100;
 // loans leave the "approved" status, so a tool rarely has more than a few.
 export const BOOKED_RANGES_LIMIT = 100;
 
+// Upper bound for "My requests". Newest first, so the requests a borrower acts
+// on are always in view; past this size the view would move to pagination.
+export const MY_REQUESTS_LIMIT = 100;
+
+// Upper bound for "Incoming requests". Newest first, so pending requests the
+// lender has to act on stay in view; past this size it would paginate.
+export const INCOMING_REQUESTS_LIMIT = 100;
+
+// How many of a borrower's latest loans a lender sees before deciding on a
+// request: enough to show a track record without exposing a full history.
+export const BORROWER_HISTORY_LIMIT = 10;
+
+// Upper bound for "My listings"; a neighbor lending more than this would move
+// the view to pagination.
+export const MY_LISTINGS_LIMIT = 100;
+
+// Listing text limits, enforced by the tool mutations and mirrored by the
+// client form. They keep cards readable and bound what one write can store.
+export const TOOL_NAME_MAX_LENGTH = 80;
+export const TOOL_DESCRIPTION_MAX_LENGTH = 500;
+
+// The lender's feedback when a tool comes back: a whole-star rating and an
+// optional note, shown to future lenders in the borrower's history.
+export const RETURN_RATING_MIN = 1;
+export const RETURN_RATING_MAX = 5;
+export const RETURN_COMMENT_MAX_LENGTH = 500;
+
 // Loan dates are calendar days with no time zone. The server accepts a start
 // date as long as it is still "today" somewhere on Earth (UTC-12 is the
 // earliest offset), so a borrower late in the evening is never rejected.
@@ -79,5 +115,6 @@ export const ERROR_CODES = [
   "NOT_FOUND",
   "INVALID_TRANSITION",
   "DATE_CONFLICT",
+  "TOOL_ON_LOAN",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

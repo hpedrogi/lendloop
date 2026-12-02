@@ -12,6 +12,8 @@ const ERROR_MESSAGES: Record<ErrorCode, string> = {
   NOT_FOUND: "We couldn't find what you were looking for. It may have been removed.",
   INVALID_TRANSITION: "This request has already changed. Refresh to see its current status.",
   DATE_CONFLICT: "This tool is already booked for some of those dates. Try another range.",
+  TOOL_ON_LOAN:
+    "This tool is out on an approved loan. You can remove it once it has been returned.",
 };
 
 function isErrorCode(value: unknown): value is ErrorCode {

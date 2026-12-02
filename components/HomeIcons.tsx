@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-// Decorative line icons for the landing; every one is aria-hidden because the
-// adjacent text carries the meaning.
+// Decorative line icons shared by the landing and the app; every one is
+// aria-hidden because the adjacent text carries the meaning.
 function Icon({
   children,
   className = "size-[18px]",
@@ -25,9 +25,9 @@ function Icon({
   );
 }
 
-export function ShieldIcon() {
+export function ShieldIcon({ className }: { className?: string }) {
   return (
-    <Icon>
+    <Icon className={className}>
       <path d="M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6z" />
       <path d="M9 12l2 2 4-4" />
     </Icon>
@@ -101,6 +101,14 @@ export function ArrowIcon() {
   return (
     <Icon className="size-4">
       <path d="M5 12h14M13 6l6 6-6 6" />
+    </Icon>
+  );
+}
+
+export function PlusIcon() {
+  return (
+    <Icon className="size-4">
+      <path d="M12 5v14M5 12h14" />
     </Icon>
   );
 }

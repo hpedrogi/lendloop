@@ -17,3 +17,9 @@ export function fromLocalIsoDate(isoDate: string): Date {
 export function formatLocalIsoDate(isoDate: string): string {
   return fromLocalIsoDate(isoDate).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
+
+// For server timestamps (e.g. when a request was sent): shown as the day it
+// was in the viewer's own time zone, in the same style as loan dates.
+export function formatTimestampDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString(undefined, { dateStyle: "medium" });
+}

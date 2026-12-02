@@ -48,6 +48,12 @@
   --color-in-use-bg: #fffbeb;
   --color-in-use-fg: #b45309;
   --color-in-use-line: #fde68a;
+  /* Trusted Lender: a filled gold gradient, so it never reads as the pastel
+     amber "in use" status. Text on gold keeps a contrast ratio above 7:1. */
+  --color-trusted-from: #fde68a;
+  --color-trusted-to: #f2c14e;
+  --color-trusted-fg: #5b4300;
+  --color-trusted-line: #d4a017;
   --color-error: #ba1a1a;
   --color-error-container: #ffdad6;
   --color-on-error-container: #93000a;

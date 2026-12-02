@@ -2,7 +2,13 @@
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { api } from "./_generated/api";
-import { CATALOG_TOOLS_LIMIT, PUBLIC_TOOLS_LIMIT } from "./lib/constants";
+import type { Id } from "./_generated/dataModel";
+import {
+  CATALOG_TOOLS_LIMIT,
+  PUBLIC_TOOLS_LIMIT,
+  TOOL_DESCRIPTION_MAX_LENGTH,
+  TOOL_NAME_MAX_LENGTH,
+} from "./lib/constants";
 import schema from "./schema";
 import { createLoan, createTool, createUser } from "./test.factories";
 
@@ -86,7 +92,24 @@ describe("tools.listCatalog", () => {
         description: "18V, two batteries.",
         isAvailable: true,
         isOwnTool: false,
+        isOwnerTrusted: false,
       },
+    ]);
+  });
+
+  it("flags tools whose owner is a Trusted Lender", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndBorrower(t);
+    const strangerId = await createUser(t);
+    await t.run((ctx) => ctx.db.patch("users", ownerId, { isTrustedLender: true }));
+    await createTool(t, { ownerId, name: "Trusted drill" });
+    await createTool(t, { ownerId: strangerId, name: "Plain saw" });
+
+    const tools = await t.withIdentity(BORROWER).query(api.tools.listCatalog, TODAY);
+
+    expect(tools.map(({ name, isOwnerTrusted }) => ({ name, isOwnerTrusted }))).toEqual([
+      { name: "Plain saw", isOwnerTrusted: false },
+      { name: "Trusted drill", isOwnerTrusted: true },
     ]);
   });
 
@@ -194,5 +217,239 @@ describe("tools.listCatalog", () => {
     const tools = await t.withIdentity(BORROWER).query(api.tools.listCatalog, TODAY);
 
     expect(tools).toHaveLength(CATALOG_TOOLS_LIMIT);
+  });
+});
+
+const OWNER = { subject: "user_owner" };
+const STRANGER = { subject: "user_stranger" };
+const DRILL_INPUT = {
+  name: "Cordless drill",
+  category: "power_tools",
+  condition: "good",
+  description: "18V with two batteries.",
+} as const;
+
+async function seedOwnerAndStranger(t: ReturnType<typeof convexTest>) {
+  const ownerId = await createUser(t, { clerkId: OWNER.subject });
+  const strangerId = await createUser(t, { clerkId: STRANGER.subject });
+  return { ownerId, strangerId };
+}
+
+async function getTool(t: ReturnType<typeof convexTest>, toolId: Id<"tools">) {
+  return t.run((ctx) => ctx.db.get("tools", toolId));
+}
+
+describe("tools.listMyListings", () => {
+  it("returns only the caller's active listings, newest first", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, strangerId } = await seedOwnerAndStranger(t);
+    await createTool(t, { ownerId, name: "Ladder" });
+    await createTool(t, { ownerId, name: "Removed rake", isActive: false });
+    await createTool(t, { ownerId: strangerId, name: "Stranger's saw" });
+    const tentId = await createTool(t, {
+      ownerId,
+      name: "Tent",
+      category: "camping",
+      condition: "fair",
+      description: "Sleeps four.",
+    });
+
+    const listings = await t.withIdentity(OWNER).query(api.tools.listMyListings, {});
+
+    expect(listings.map((tool) => tool.name)).toEqual(["Tent", "Ladder"]);
+    expect(listings[0]).toEqual({
+      _id: tentId,
+      name: "Tent",
+      category: "camping",
+      condition: "fair",
+      description: "Sleeps four.",
+      isOwnerTrusted: false,
+    });
+  });
+
+  it("flags the listings of a Trusted Lender", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    await t.run((ctx) => ctx.db.patch("users", ownerId, { isTrustedLender: true }));
+    await createTool(t, { ownerId });
+
+    const [listing] = await t.withIdentity(OWNER).query(api.tools.listMyListings, {});
+
+    expect(listing.isOwnerTrusted).toBe(true);
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(t.query(api.tools.listMyListings, {})).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+});
+
+describe("tools.createTool", () => {
+  it("creates an active listing owned by the caller, with trimmed text", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+
+    const toolId = await t.withIdentity(OWNER).mutation(api.tools.createTool, {
+      ...DRILL_INPUT,
+      name: "  Cordless drill  ",
+      description: " 18V with two batteries. ",
+    });
+
+    expect(await getTool(t, toolId)).toMatchObject({
+      ...DRILL_INPUT,
+      ownerId,
+      isActive: true,
+    });
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(t.mutation(api.tools.createTool, DRILL_INPUT)).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+
+  it.each([
+    ["a blank name", { name: "   " }],
+    ["a name over the limit", { name: "x".repeat(TOOL_NAME_MAX_LENGTH + 1) }],
+    ["a blank description", { description: "  " }],
+    ["a description over the limit", { description: "x".repeat(TOOL_DESCRIPTION_MAX_LENGTH + 1) }],
+  ])("rejects %s", async (_case, override) => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.createTool, { ...DRILL_INPUT, ...override }),
+    ).rejects.toThrow(/INVALID_INPUT/);
+  });
+});
+
+describe("tools.updateTool", () => {
+  it("lets the owner change every editable field", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+
+    await t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT });
+
+    expect(await getTool(t, toolId)).toMatchObject({ ...DRILL_INPUT, ownerId, isActive: true });
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+
+    await expect(t.mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT })).rejects.toThrow(
+      /UNAUTHENTICATED/,
+    );
+  });
+
+  it("rejects a caller who does not own the tool", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId, name: "Ladder" });
+
+    await expect(
+      t.withIdentity(STRANGER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT }),
+    ).rejects.toThrow(/FORBIDDEN/);
+    expect((await getTool(t, toolId))?.name).toBe("Ladder");
+  });
+
+  it("reports a removed listing as missing", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId, isActive: false });
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT }),
+    ).rejects.toThrow(/NOT_FOUND/);
+  });
+
+  it("rejects invalid text", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, name: "" }),
+    ).rejects.toThrow(/INVALID_INPUT/);
+  });
+});
+
+describe("tools.removeTool", () => {
+  it("deactivates the listing and cancels its pending requests", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, strangerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+    const pendingId = await createLoan(t, {
+      toolId,
+      borrowerId: strangerId,
+      lenderId: ownerId,
+      status: "requested",
+    });
+    const returnedId = await createLoan(t, {
+      toolId,
+      borrowerId: strangerId,
+      lenderId: ownerId,
+      status: "returned",
+    });
+
+    await t.withIdentity(OWNER).mutation(api.tools.removeTool, { toolId });
+
+    expect((await getTool(t, toolId))?.isActive).toBe(false);
+    const [pending, returned] = await t.run((ctx) =>
+      Promise.all([ctx.db.get("loans", pendingId), ctx.db.get("loans", returnedId)]),
+    );
+    expect(pending?.status).toBe("cancelled");
+    expect(returned?.status).toBe("returned");
+  });
+
+  it("refuses while an approved loan has not been returned", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, strangerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+    await createLoan(t, { toolId, borrowerId: strangerId, lenderId: ownerId, status: "approved" });
+    const pendingId = await createLoan(t, {
+      toolId,
+      borrowerId: strangerId,
+      lenderId: ownerId,
+      status: "requested",
+    });
+
+    await expect(t.withIdentity(OWNER).mutation(api.tools.removeTool, { toolId })).rejects.toThrow(
+      /TOOL_ON_LOAN/,
+    );
+    expect((await getTool(t, toolId))?.isActive).toBe(true);
+    expect((await t.run((ctx) => ctx.db.get("loans", pendingId)))?.status).toBe("requested");
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+
+    await expect(t.mutation(api.tools.removeTool, { toolId })).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+
+  it("rejects a caller who does not own the tool", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId });
+
+    await expect(
+      t.withIdentity(STRANGER).mutation(api.tools.removeTool, { toolId }),
+    ).rejects.toThrow(/FORBIDDEN/);
+    expect((await getTool(t, toolId))?.isActive).toBe(true);
+  });
+
+  it("reports an already removed listing as missing", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const toolId = await createTool(t, { ownerId, isActive: false });
+
+    await expect(t.withIdentity(OWNER).mutation(api.tools.removeTool, { toolId })).rejects.toThrow(
+      /NOT_FOUND/,
+    );
   });
 });

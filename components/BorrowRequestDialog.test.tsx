@@ -18,6 +18,7 @@ const TOOL: CatalogTool = {
   description: "18V with two batteries.",
   isAvailable: true,
   isOwnTool: false,
+  isOwnerTrusted: false,
 };
 const TODAY = "2026-11-26";
 const BOOKED_RANGES = [{ startDate: "2026-12-10", endDate: "2026-12-12" }];

@@ -149,6 +149,15 @@ flowchart LR
   availability flag computed for the chosen date range (or today). Name, category, condition and
   description filters run on the client over that list; a complete date range also hides tools
   that are booked. "Request to borrow" calls `loans.requestLoan`.
+- **My listings** (`/listings`) loads `tools.listMyListings` and creates, edits and removes listings
+  through `tools.createTool`, `tools.updateTool` and `tools.removeTool`.
+- **Incoming requests** (`/incoming`) loads `loans.listIncomingRequests` and lets the lender
+  approve, decline or mark a loan as returned (`loans.approveLoan`, `loans.declineLoan`,
+  `loans.markLoanReturned`). Allowed status changes live in one map,
+  `convex/lib/transitions.ts`: `requested → approved | declined | cancelled` and
+  `approved → returned`; anything else is `INVALID_TRANSITION`.
+- **My requests** (`/requests`) loads `loans.listMyRequests`: the caller's loans, newest first, with
+  the tool name, category, dates and status.
 - **Convex** owns all data and business rules. Every function checks identity and role itself, so the
   UI is never the security boundary.
 - **n8n** handles notifications and the daily overdue reminder job, talking to Convex only through
@@ -168,11 +177,39 @@ Decisions taken so far:
   the CLI.
 - The signed-in catalog returns tool fields plus `isAvailable` / `isOwnTool`, never the owner's id,
   name or email: a borrower learns who the lender is only through a loan.
+- The **Trusted Lender** badge is the one owner attribute the signed-in lists expose
+  (`isOwnerTrusted` on tools, `isLenderTrusted` on loans): a boolean reputation flag, not personal
+  data. The public list stays `name` + `category` only, so signed-out visitors never see it.
+- In "Incoming requests" the borrower's name opens a profile (`loans.getBorrowerProfile`). It takes
+  a **loan id**, not a user id, and only the lender of that loan may call it (`FORBIDDEN`
+  otherwise), so nobody can browse arbitrary members. It returns name, member-since date, the
+  Trusted Lender flag and the last `BORROWER_HISTORY_LIMIT` loans with **any** lender, reduced to
+  category, dates and status: enough for a track record, without other neighbors' tools, names or
+  loan ids. Email stays out; contact goes through n8n.
+- `loans.markLoanReturned` requires the lender's **rating** (whole stars, `RETURN_RATING_MIN`–
+  `RETURN_RATING_MAX`) and accepts an optional **comment** (trimmed, `RETURN_COMMENT_MAX_LENGTH`).
+  Feedback is written in the same mutation as the `approved → returned` transition, so it can only
+  exist on a loan its author actually lent and got back; it cannot be added or edited afterwards.
+  It appears in the borrower's profile history with an average rating for future lenders.
 - `loans.requestLoan` derives the borrower from the JWT and the lender from the tool, validates the
   dates (ISO days, `start <= end`, not in the past), rejects borrowing your own tool (`FORBIDDEN`)
   and ranges that overlap an **approved** loan (`DATE_CONFLICT`). Overlapping pending requests are
   allowed on purpose: the owner chooses which one to approve. "Today" is checked against the
   earliest time zone (UTC-12) so a late-evening request is never rejected by the server clock.
+- Listings are always owned by the caller: `tools.createTool` takes no `ownerId`, and edit/remove
+  check ownership (`FORBIDDEN`) inside the mutation. Text is trimmed and length-limited on the server
+  (`TOOL_NAME_MAX_LENGTH`, `TOOL_DESCRIPTION_MAX_LENGTH`); the client Zod schema mirrors those rules.
+- Removing a listing is a **soft delete** (`isActive: false`), so loan history keeps pointing at a
+  real tool. It is refused with `TOOL_ON_LOAN` while an approved loan has not been returned, and
+  cancels the tool's pending requests, which could never be approved anymore.
+- `loans.listMyRequests` and `tools.listMyListings` read the caller from the JWT, so nobody can
+  list someone else's loans or tools. "My requests" never returns lender or borrower ids.
+- Only the lender can approve, decline or mark a loan as returned (`FORBIDDEN` for the borrower or
+  anyone else). Approval checks again for an overlapping **approved** loan (`DATE_CONFLICT`),
+  because another pending request for the same days may have been approved since. Other pending
+  requests for those days are left as they are; approving one of them later is refused.
+- "Incoming requests" shows the borrower's **name only**, never their email: notifications go
+  through n8n, so the lender does not need it.
 - The Clerk JWT carries only the claims Convex needs (`sub`, `name`, `email`).
 - Convex errors carry a stable `code` (`convex/lib/constants.ts` → `ERROR_CODES`), mapped to
   friendly messages in `lib/errors.ts`. The UI never shows raw server error text.

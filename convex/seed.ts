@@ -245,7 +245,9 @@ export const clearDemoData = internalMutation({
         }
       }
 
-      const owned = ctx.db.query("tools").withIndex("by_ownerId", (q) => q.eq("ownerId", userId));
+      const owned = ctx.db
+        .query("tools")
+        .withIndex("by_ownerId_and_isActive", (q) => q.eq("ownerId", userId));
       for await (const tool of owned) {
         await ctx.db.delete("tools", tool._id);
         tools += 1;

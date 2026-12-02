@@ -26,7 +26,7 @@ export default defineSchema({
     description: v.string(),
     isActive: v.boolean(),
   })
-    .index("by_ownerId", ["ownerId"])
+    .index("by_ownerId_and_isActive", ["ownerId", "isActive"])
     .index("by_isActive", ["isActive"])
     .index("by_isActive_and_category", ["isActive", "category"]),
 
@@ -39,6 +39,9 @@ export default defineSchema({
     endDate: v.string(),
     status: loanStatusValidator,
     returnedAt: v.optional(v.number()),
+    // Lender's feedback on the return, shown to future lenders of this borrower.
+    returnRating: v.optional(v.number()),
+    returnComment: v.optional(v.string()),
   })
     .index("by_toolId_and_status", ["toolId", "status"])
     .index("by_borrowerId", ["borrowerId"])
