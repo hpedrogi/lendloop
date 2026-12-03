@@ -11,8 +11,7 @@ import {
   type ErrorCode,
 } from "./lib/constants";
 import { isValidDateRange } from "./lib/dates";
-import { assertLoanTransition } from "./lib/transitions";
-import { normalizeToolText } from "./lib/listings";
+import { deactivateTool, normalizeToolText } from "./lib/listings";
 import { toolCategoryValidator, toolConditionValidator } from "./lib/validators";
 
 // Public by design: the explicit projection guarantees signed-out visitors
@@ -165,9 +164,8 @@ export const updateTool = mutation({
   },
 });
 
-// Soft delete: loans keep pointing at the tool, so history stays readable.
-// A tool someone is still holding cannot disappear from under that loan;
-// pending requests can never be approved anymore, so they are cancelled.
+// The owner removes their own listing; see deactivateTool for what happens
+// to its loans.
 export const removeTool = mutation({
   args: { toolId: v.id("tools") },
   returns: v.null(),
@@ -175,29 +173,7 @@ export const removeTool = mutation({
     const owner = await requireUser(ctx);
     await requireOwnActiveTool(ctx, owner, toolId);
 
-    const approvedLoan = await ctx.db
-      .query("loans")
-      .withIndex("by_toolId_and_status", (q) => q.eq("toolId", toolId).eq("status", "approved"))
-      .first();
-    if (approvedLoan !== null) {
-      throw new ConvexError({ code: "TOOL_ON_LOAN" satisfies ErrorCode });
-    }
-
-    // Read first, then write: patching the status moves each loan out of the
-    // index range being iterated.
-    const pendingLoans: Doc<"loans">[] = [];
-    const pendingQuery = ctx.db
-      .query("loans")
-      .withIndex("by_toolId_and_status", (q) => q.eq("toolId", toolId).eq("status", "requested"));
-    for await (const loan of pendingQuery) {
-      pendingLoans.push(loan);
-    }
-    for (const loan of pendingLoans) {
-      assertLoanTransition(loan.status, "cancelled");
-      await ctx.db.patch("loans", loan._id, { status: "cancelled" });
-    }
-
-    await ctx.db.patch("tools", toolId, { isActive: false });
+    await deactivateTool(ctx, toolId);
     return null;
   },
 });

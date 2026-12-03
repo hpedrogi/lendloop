@@ -4,18 +4,28 @@ import { useMutation } from "convex/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { getErrorCode, getErrorMessage } from "@/lib/errors";
-import type { MyListing } from "./MyListings";
+import type { Id } from "@/convex/_generated/dataModel";
 
 type RemoveToolDialogProps = {
-  tool: MyListing;
+  tool: { _id: Id<"tools">; name: string };
+  // Admins moderate other people's listings through their own mutation; both
+  // apply the same loan rules on the server.
+  asAdmin?: boolean;
   onClose: () => void;
   onRemoved: (toolName: string) => void;
 };
 
-export function RemoveToolDialog({ tool, onClose, onRemoved }: RemoveToolDialogProps) {
+export function RemoveToolDialog({
+  tool,
+  asAdmin = false,
+  onClose,
+  onRemoved,
+}: RemoveToolDialogProps) {
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const removeTool = useMutation(api.tools.removeTool);
+  const removeOwnTool = useMutation(api.tools.removeTool);
+  const removeAnyTool = useMutation(api.admin.removeAnyTool);
+  const removeTool = asAdmin ? removeAnyTool : removeOwnTool;
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
 
@@ -63,7 +73,10 @@ export function RemoveToolDialog({ tool, onClose, onRemoved }: RemoveToolDialogP
             Remove {tool.name}?
           </h2>
           <p id={descriptionId} className="mt-2 text-sm text-ink-subtle">
-            Neighbors will no longer see this tool. Any pending requests for it will be cancelled.
+            {asAdmin
+              ? "The owner and neighbors will no longer see this listing."
+              : "Neighbors will no longer see this tool."}{" "}
+            Any pending requests for it will be cancelled.
           </p>
         </div>
         {submitError !== null && (

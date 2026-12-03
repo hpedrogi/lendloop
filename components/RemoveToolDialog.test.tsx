@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useMutation } from "convex/react";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -19,10 +20,12 @@ const LADDER: MyListing = {
 };
 const removeTool = vi.fn();
 
-function renderDialog() {
+function renderDialog({ asAdmin = false } = {}) {
   const onClose = vi.fn();
   const onRemoved = vi.fn();
-  render(<RemoveToolDialog tool={LADDER} onClose={onClose} onRemoved={onRemoved} />);
+  render(
+    <RemoveToolDialog tool={LADDER} asAdmin={asAdmin} onClose={onClose} onRemoved={onRemoved} />,
+  );
   return { onClose, onRemoved };
 }
 
@@ -83,5 +86,21 @@ describe("RemoveToolDialog", () => {
 
     expect(onClose).toHaveBeenCalled();
     expect(removeTool).not.toHaveBeenCalled();
+  });
+
+  it("removes through the admin mutation when an admin moderates", async () => {
+    const removeAnyTool = vi.fn().mockResolvedValue(null);
+    vi.mocked(useMutation).mockImplementation(((reference: FunctionReference<"mutation">) =>
+      getFunctionName(reference) === "admin:removeAnyTool"
+        ? removeAnyTool
+        : removeTool) as unknown as typeof useMutation);
+    const { onRemoved } = renderDialog({ asAdmin: true });
+
+    expect(screen.getByText(/owner and neighbors will no longer see/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove listing" }));
+
+    expect(removeAnyTool).toHaveBeenCalledWith({ toolId: LADDER._id });
+    expect(removeTool).not.toHaveBeenCalled();
+    expect(onRemoved).toHaveBeenCalledWith("Ladder");
   });
 });

@@ -28,3 +28,13 @@ export async function requireUser(ctx: Pick<QueryCtx, "auth" | "db">): Promise<D
   }
   return user;
 }
+
+// Admin powers are checked here on every call, never inferred from the UI:
+// the role lives only in Convex and is granted from the CLI.
+export async function requireAdmin(ctx: Pick<QueryCtx, "auth" | "db">): Promise<Doc<"users">> {
+  const user = await requireUser(ctx);
+  if (user.role !== "admin") {
+    throw new ConvexError({ code: "FORBIDDEN" satisfies ErrorCode });
+  }
+  return user;
+}

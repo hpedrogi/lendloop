@@ -80,6 +80,15 @@ your `clerkId` from that table (Convex dashboard → Data → users) and run:
 npx convex run users:setRole '{"clerkId":"user_...","role":"admin"}'
 ```
 
+Admins get an **Admin** link in the navigation (`/admin`) with three tabs: **Members** (mark or
+unmark Trusted Lenders), **Listings** (remove any listing) and **Loans** (every loan). The active
+tab is kept in the URL (`/admin?tab=loans`) and only its data is loaded. Each tab has search
+filters (name, trust and role; tool or owner and category; tool or member and status) that run on
+the client over the bounded lists, except the loan status, which filters on the server. Hiding the link is only a convenience: every function in `convex/admin.ts`
+calls `requireAdmin` on its first line. Admin removal follows the owner's rules (a tool out on an
+approved loan cannot be removed; pending requests are cancelled), and the members list leaves out
+email and Clerk id because no admin action needs them.
+
 To fill a dev deployment with demo data (two neighbors, eight tools and one loan per lifecycle
 status, including an overdue one for the reminder workflow):
 

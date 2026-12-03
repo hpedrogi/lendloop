@@ -53,6 +53,11 @@ export const LOAN_STATUS_LABELS: Record<LoanStatus, string> = {
 export const USER_ROLES = ["user", "admin"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  user: "Member",
+  admin: "Admin",
+};
+
 export const AUTOMATION_EVENT_TYPES = ["request_notification", "overdue_reminder"] as const;
 export type AutomationEventType = (typeof AUTOMATION_EVENT_TYPES)[number];
 
@@ -85,6 +90,12 @@ export const BORROWER_HISTORY_LIMIT = 10;
 // Upper bound for "My listings"; a neighbor lending more than this would move
 // the view to pagination.
 export const MY_LISTINGS_LIMIT = 100;
+
+// Upper bounds for the admin views. Admins moderate a single neighborhood, so
+// a bounded newest-first list is enough; past this size they would paginate.
+export const ADMIN_TOOLS_LIMIT = 100;
+export const ADMIN_LOANS_LIMIT = 100;
+export const ADMIN_USERS_LIMIT = 100;
 
 // Listing text limits, enforced by the tool mutations and mirrored by the
 // client form. They keep cards readable and bound what one write can store.
