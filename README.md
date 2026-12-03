@@ -80,14 +80,35 @@ your `clerkId` from that table (Convex dashboard → Data → users) and run:
 npx convex run users:setRole '{"clerkId":"user_...","role":"admin"}'
 ```
 
-Admins get an **Admin** link in the navigation (`/admin`) with three tabs: **Members** (mark or
-unmark Trusted Lenders), **Listings** (remove any listing) and **Loans** (every loan). The active
-tab is kept in the URL (`/admin?tab=loans`) and only its data is loaded. Each tab has search
-filters (name, trust and role; tool or owner and category; tool or member and status) that run on
-the client over the bounded lists, except the loan status, which filters on the server. Hiding the link is only a convenience: every function in `convex/admin.ts`
-calls `requireAdmin` on its first line. Admin removal follows the owner's rules (a tool out on an
-approved loan cannot be removed; pending requests are cancelled), and the members list leaves out
-email and Clerk id because no admin action needs them.
+Admins get an **Admin** link in the navigation (`/admin`). It opens on **Overview**, followed by
+three management tabs: **Members** (mark or unmark Trusted Lenders), **Listings** (remove any
+listing) and **Loans** (every loan). The active tab is kept in the URL (`/admin?tab=loans`) and
+only its data is loaded. Each management tab has search filters (name, trust and role; tool or
+owner and category; tool or member and status) that run on the client over the bounded lists,
+except the loan status, which filters on the server. Hiding the link is only a convenience: every
+function in `convex/admin.ts` calls `requireAdmin` on its first line. Admin removal follows the
+owner's rules (a tool out on an approved loan cannot be removed; pending requests are cancelled),
+and the members list leaves out email and Clerk id because no admin action needs them.
+
+The **Overview** (`admin.getDashboard`) returns aggregates only, never names or ids:
+
+- **Right now:** pending requests, active loans (approved and between their dates) and overdue
+  loans (approved, past their end date, not returned).
+- **Last 30 days**, by the day each loan was requested: request count, requests per day (chart
+  with a screen-reader table), average loan length (approved and returned loans, first and last
+  day included), approval rate (approved and returned over every decided request; cancelled and
+  pending ones are left out), average return rating, and loans by category and by status.
+
+The browser sends its local date and `getTimezoneOffset()` because a Convex query must not read
+the clock and the server has no time zone; days are grouped in the admin's own calendar. Every
+read is a bounded index range (`ADMIN_DASHBOARD_LOANS_LIMIT`); past that size the page says the
+numbers undercount instead of hiding it (see `docs/PRODUCTION.md` for the aggregate-based fix).
+
+Each **Right now** card and each bar of the requests-per-day chart opens a dialog with the loans
+behind that number (`admin.listDashboardLoans`). That query reads the same index range as the
+card, so the list matches the count, and returns the same rows as the **Loans** tab (tool and
+member names, dates, status), capped at `ADMIN_LOANS_LIMIT` with a notice past it. The overview
+itself stays aggregate-only; names are fetched only when an admin opens a detail.
 
 To fill a dev deployment with demo data (two neighbors, eight tools and one loan per lifecycle
 status, including an overdue one for the reminder workflow):

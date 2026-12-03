@@ -1,9 +1,14 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { ADMIN_LOANS_LIMIT, ADMIN_TOOLS_LIMIT, ADMIN_USERS_LIMIT } from "./lib/constants";
+import {
+  ADMIN_DASHBOARD_LOANS_LIMIT,
+  ADMIN_LOANS_LIMIT,
+  ADMIN_TOOLS_LIMIT,
+  ADMIN_USERS_LIMIT,
+} from "./lib/constants";
 import schema from "./schema";
 import { createLoan, createTool, createUser } from "./test.factories";
 
@@ -379,5 +384,358 @@ describe("admin.setTrustedLender", () => {
         .mutation(api.admin.setTrustedLender, { userId: memberId, isTrusted: true }),
     ).rejects.toThrow(/FORBIDDEN/);
     expect((await getUser(t, memberId))?.isTrustedLender).toBe(false);
+  });
+});
+
+describe("admin.getDashboard", () => {
+  const TODAY = "2026-12-02";
+  const UTC = { today: TODAY, timezoneOffsetMinutes: 0 };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // convex-test keeps creation times increasing, so the clock is pinned before
+  // anything is inserted; otherwise later "older" loans inherit the real time.
+  async function seedTool(t: TestBackend) {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-01T00:00:00Z"));
+    const { adminId, memberId } = await seedAdminAndMember(t);
+    const toolId = await createTool(t, { ownerId: memberId, category: "camping" });
+    return { toolId, borrowerId: adminId, lenderId: memberId };
+  }
+
+  // The dashboard buckets loans by when they were requested, which convex-test
+  // takes from the clock at insert time.
+  async function createLoanRequestedAt(
+    t: TestBackend,
+    requestedAt: string,
+    loan: Parameters<typeof createLoan>[1],
+  ) {
+    vi.setSystemTime(new Date(requestedAt));
+    return createLoan(t, loan);
+  }
+
+  it("summarizes the window and counts pending, active and overdue loans", async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    await createLoanRequestedAt(t, "2026-11-20T10:00:00Z", {
+      ...parties,
+      status: "approved",
+      startDate: "2026-11-25",
+      endDate: "2026-11-28",
+    });
+    await createLoanRequestedAt(t, "2026-11-21T10:00:00Z", { ...parties, status: "declined" });
+    await createLoanRequestedAt(t, "2026-12-01T10:00:00Z", {
+      ...parties,
+      status: "approved",
+      startDate: "2026-11-30",
+      endDate: "2026-12-04",
+    });
+    await createLoanRequestedAt(t, "2026-12-01T11:00:00Z", {
+      ...parties,
+      status: "returned",
+      startDate: "2026-11-30",
+      endDate: "2026-11-30",
+      returnRating: 4,
+    });
+    await createLoanRequestedAt(t, "2026-12-02T09:00:00Z", { ...parties, status: "requested" });
+
+    const dashboard = await t.withIdentity(ADMIN).query(api.admin.getDashboard, UTC);
+
+    expect(dashboard).toMatchObject({
+      windowStart: "2026-11-03",
+      requestCount: 5,
+      averageLoanDays: 10 / 3,
+      approvalRate: 0.75,
+      averageReturnRating: 4,
+      loansByCategory: [{ category: "camping", count: 5 }],
+      pendingCount: 1,
+      activeCount: 1,
+      overdueCount: 1,
+      isTruncated: false,
+    });
+    expect(dashboard.requestsPerDay.slice(-2)).toEqual([
+      { date: "2026-12-01", count: 2 },
+      { date: TODAY, count: 1 },
+    ]);
+  });
+
+  it("leaves older requests out of the window but still counts them as overdue", async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    await createLoanRequestedAt(t, "2026-10-01T10:00:00Z", {
+      ...parties,
+      status: "approved",
+      startDate: "2026-10-05",
+      endDate: "2026-10-06",
+    });
+
+    const dashboard = await t.withIdentity(ADMIN).query(api.admin.getDashboard, UTC);
+
+    expect(dashboard.requestCount).toBe(0);
+    expect(dashboard.overdueCount).toBe(1);
+  });
+
+  it("buckets requests by the admin's local day", async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    // 01:00 UTC on Dec 3 is still 22:00 on Dec 2 in UTC-3.
+    await createLoanRequestedAt(t, "2026-12-03T01:00:00Z", parties);
+
+    const dashboard = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.getDashboard, { today: TODAY, timezoneOffsetMinutes: 180 });
+
+    expect(dashboard.requestsPerDay.at(-1)).toEqual({ date: TODAY, count: 1 });
+  });
+
+  it(`flags the summary as truncated past ${ADMIN_DASHBOARD_LOANS_LIMIT} loans`, async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+    for (let index = 0; index <= ADMIN_DASHBOARD_LOANS_LIMIT; index++) {
+      await createLoan(t, { ...parties, status: "requested" });
+    }
+
+    const dashboard = await t.withIdentity(ADMIN).query(api.admin.getDashboard, UTC);
+
+    expect(dashboard.isTruncated).toBe(true);
+    expect(dashboard.requestCount).toBe(ADMIN_DASHBOARD_LOANS_LIMIT);
+    expect(dashboard.pendingCount).toBe(ADMIN_DASHBOARD_LOANS_LIMIT);
+  });
+
+  it("returns only aggregates, never member or loan identifiers", async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    await createLoanRequestedAt(t, "2026-12-01T10:00:00Z", parties);
+
+    const dashboard = await t.withIdentity(ADMIN).query(api.admin.getDashboard, UTC);
+
+    expect(Object.keys(dashboard).sort()).toEqual([
+      "activeCount",
+      "approvalRate",
+      "averageLoanDays",
+      "averageReturnRating",
+      "isTruncated",
+      "loansByCategory",
+      "loansByStatus",
+      "overdueCount",
+      "pendingCount",
+      "requestCount",
+      "requestsPerDay",
+      "windowStart",
+    ]);
+    expect(JSON.stringify(dashboard)).not.toContain(parties.borrowerId);
+  });
+
+  it("rejects unauthenticated callers", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(t.query(api.admin.getDashboard, UTC)).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+
+  it("rejects members who are not admins", async () => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(t.withIdentity(MEMBER).query(api.admin.getDashboard, UTC)).rejects.toThrow(
+      /FORBIDDEN/,
+    );
+  });
+
+  it.each([
+    { today: "2026-13-40", timezoneOffsetMinutes: 0 },
+    { today: TODAY, timezoneOffsetMinutes: 900 },
+    { today: TODAY, timezoneOffsetMinutes: 1.5 },
+  ])("rejects invalid input %o", async (args) => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(t.withIdentity(ADMIN).query(api.admin.getDashboard, args)).rejects.toThrow(
+      /INVALID_INPUT/,
+    );
+  });
+});
+
+describe("admin.listDashboardLoans", () => {
+  const TODAY = "2026-12-02";
+  const UTC = { today: TODAY, timezoneOffsetMinutes: 0 };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Pinned before any insert so creation times stay where each test puts them.
+  async function seedTool(t: TestBackend) {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-01T00:00:00Z"));
+    const { adminId, memberId } = await seedAdminAndMember(t);
+    const toolId = await createTool(t, { ownerId: memberId, name: "Tent", category: "camping" });
+    return { toolId, borrowerId: adminId, lenderId: memberId };
+  }
+
+  async function seedRightNow(t: TestBackend) {
+    const parties = await seedTool(t);
+    const pendingId = await createLoan(t, { ...parties, status: "requested" });
+    const activeId = await createLoan(t, {
+      ...parties,
+      status: "approved",
+      startDate: "2026-11-30",
+      endDate: "2026-12-04",
+    });
+    const upcomingId = await createLoan(t, {
+      ...parties,
+      status: "approved",
+      startDate: "2026-12-10",
+      endDate: "2026-12-12",
+    });
+    const overdueId = await createLoan(t, {
+      ...parties,
+      status: "approved",
+      startDate: "2026-11-20",
+      endDate: "2026-11-25",
+    });
+    await createLoan(t, { ...parties, status: "returned" });
+    return { parties, pendingId, activeId, upcomingId, overdueId };
+  }
+
+  it("lists pending requests with tool and member names", async () => {
+    const t = convexTest(schema, modules);
+    const { pendingId } = await seedRightNow(t);
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "pending" } });
+
+    expect(result).toEqual({
+      loans: [
+        {
+          _id: pendingId,
+          requestedAt: expect.any(Number),
+          startDate: "2026-12-10",
+          endDate: "2026-12-12",
+          status: "requested",
+          toolName: "Tent",
+          toolCategory: "camping",
+          borrowerName: "Ada Admin",
+          lenderName: "Mia Member",
+        },
+      ],
+      isTruncated: false,
+    });
+  });
+
+  it("lists active loans, leaving out the ones that have not started", async () => {
+    const t = convexTest(schema, modules);
+    const { activeId } = await seedRightNow(t);
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "active" } });
+
+    expect(result.loans.map((loan) => loan._id)).toEqual([activeId]);
+  });
+
+  it("lists overdue loans", async () => {
+    const t = convexTest(schema, modules);
+    const { overdueId } = await seedRightNow(t);
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "overdue" } });
+
+    expect(result.loans.map((loan) => loan._id)).toEqual([overdueId]);
+  });
+
+  it("lists the requests made on a day in the admin's time zone, newest first", async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    vi.setSystemTime(new Date("2026-12-01T02:00:00Z")); // Nov 30, 23:00 in UTC-3
+    await createLoan(t, parties);
+    vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+    const morningId = await createLoan(t, parties);
+    vi.setSystemTime(new Date("2026-12-02T01:00:00Z")); // Dec 1, 22:00 in UTC-3
+    const eveningId = await createLoan(t, parties);
+    vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+    await createLoan(t, parties);
+
+    const result = await t.withIdentity(ADMIN).query(api.admin.listDashboardLoans, {
+      today: TODAY,
+      timezoneOffsetMinutes: 180,
+      detail: { kind: "requested_on", date: "2026-12-01" },
+    });
+
+    expect(result.loans.map((loan) => loan._id)).toEqual([eveningId, morningId]);
+  });
+
+  it("keeps loans whose tool or members were deleted", async () => {
+    const t = convexTest(schema, modules);
+    const { parties } = await seedRightNow(t);
+    await t.run(async (ctx) => {
+      await ctx.db.delete("tools", parties.toolId);
+      await ctx.db.delete("users", parties.lenderId);
+    });
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "pending" } });
+
+    expect(result.loans[0]).toMatchObject({
+      toolName: null,
+      toolCategory: null,
+      lenderName: null,
+    });
+  });
+
+  it(`returns at most ${ADMIN_LOANS_LIMIT} loans and flags the rest`, async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    for (let index = 0; index <= ADMIN_LOANS_LIMIT; index++) {
+      await createLoan(t, { ...parties, status: "requested" });
+    }
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "pending" } });
+
+    expect(result.loans).toHaveLength(ADMIN_LOANS_LIMIT);
+    expect(result.isTruncated).toBe(true);
+  });
+
+  it.each([
+    { today: "2026-13-40", timezoneOffsetMinutes: 0, detail: { kind: "pending" as const } },
+    { today: TODAY, timezoneOffsetMinutes: 900, detail: { kind: "pending" as const } },
+    {
+      today: TODAY,
+      timezoneOffsetMinutes: 0,
+      detail: { kind: "requested_on" as const, date: "2026-02-30" },
+    },
+  ])("rejects invalid input %o", async (args) => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(t.withIdentity(ADMIN).query(api.admin.listDashboardLoans, args)).rejects.toThrow(
+      /INVALID_INPUT/,
+    );
+  });
+
+  it("rejects unauthenticated callers", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(
+      t.query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "pending" } }),
+    ).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+
+  it("rejects members who are not admins", async () => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(
+      t
+        .withIdentity(MEMBER)
+        .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "pending" } }),
+    ).rejects.toThrow(/FORBIDDEN/);
   });
 });

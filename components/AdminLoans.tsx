@@ -109,7 +109,7 @@ export function AdminLoans() {
   );
 }
 
-function LoanRow({ loan }: { loan: AdminLoan }) {
+export function LoanRow({ loan }: { loan: AdminLoan }) {
   return (
     <article className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-line bg-card p-5 shadow-sm">
       <div>

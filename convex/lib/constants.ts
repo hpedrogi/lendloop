@@ -97,6 +97,17 @@ export const ADMIN_TOOLS_LIMIT = 100;
 export const ADMIN_LOANS_LIMIT = 100;
 export const ADMIN_USERS_LIMIT = 100;
 
+// The admin overview summarizes recent activity. Loans are read through
+// bounded index ranges, so past this many rows the summary covers only the
+// most recent ones and says so; a large deployment would switch to
+// @convex-dev/aggregate counters.
+export const DASHBOARD_WINDOW_DAYS = 30;
+export const ADMIN_DASHBOARD_LOANS_LIMIT = 500;
+
+// Date.prototype.getTimezoneOffset bounds (UTC+14 to UTC-12), in minutes.
+export const MIN_TIMEZONE_OFFSET_MINUTES = -14 * 60;
+export const MAX_TIMEZONE_OFFSET_MINUTES = 12 * 60;
+
 // Listing text limits, enforced by the tool mutations and mirrored by the
 // client form. They keep cards readable and bound what one write can store.
 export const TOOL_NAME_MAX_LENGTH = 80;
@@ -112,6 +123,9 @@ export const RETURN_COMMENT_MAX_LENGTH = 500;
 // date as long as it is still "today" somewhere on Earth (UTC-12 is the
 // earliest offset), so a borrower late in the evening is never rejected.
 export const EARLIEST_UTC_OFFSET_MS = 12 * 60 * 60 * 1000;
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const MINUTE_MS = 60 * 1000;
 
 // Signed requests older than this are rejected to block replays.
 export const SIGNATURE_MAX_AGE_MS = 5 * 60 * 1000;

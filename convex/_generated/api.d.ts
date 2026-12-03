@@ -12,6 +12,7 @@ import type * as admin from "../admin.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_availability from "../lib/availability.js";
 import type * as lib_constants from "../lib/constants.js";
+import type * as lib_dashboard from "../lib/dashboard.js";
 import type * as lib_dates from "../lib/dates.js";
 import type * as lib_feedback from "../lib/feedback.js";
 import type * as lib_listings from "../lib/listings.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   "lib/auth": typeof lib_auth;
   "lib/availability": typeof lib_availability;
   "lib/constants": typeof lib_constants;
+  "lib/dashboard": typeof lib_dashboard;
   "lib/dates": typeof lib_dates;
   "lib/feedback": typeof lib_feedback;
   "lib/listings": typeof lib_listings;

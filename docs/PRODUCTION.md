@@ -24,6 +24,11 @@ What would change before real neighbors use LendLoop. This note grows as feature
 - Alerts on the n8n error workflow, not only logs.
 - Dashboards for webhook latency, failures and retries.
 
+## Scale
+
+- Replace the admin overview's bounded scans with `@convex-dev/aggregate` counters updated in the
+  loan mutations, so counts and averages stay exact past `ADMIN_DASHBOARD_LOANS_LIMIT` loans.
+
 ## Data and privacy
 
 - Retention policy for `automationEvents` and old loans.

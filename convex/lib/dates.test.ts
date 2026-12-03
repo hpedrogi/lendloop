@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  addDays,
+  countDaysInclusive,
   earliestBookableDate,
   isIsoDate,
+  isoDateAtOffset,
+  startOfDayAtOffset,
   isValidDateRange,
   rangesOverlap,
   toIsoDate,
@@ -63,5 +67,43 @@ describe("earliestBookableDate", () => {
 
   it("moves on once no time zone is still on the previous day", () => {
     expect(earliestBookableDate(Date.UTC(2026, 10, 27, 13, 0))).toBe("2026-11-27");
+  });
+});
+
+describe("addDays", () => {
+  it.each([
+    ["2026-12-02", 1, "2026-12-03"],
+    ["2026-12-31", 1, "2027-01-01"],
+    ["2026-03-01", -1, "2026-02-28"],
+    ["2026-12-02", -29, "2026-11-03"],
+    ["2026-12-02", 0, "2026-12-02"],
+  ])("%s plus %i days is %s", (isoDate, days, expected) => {
+    expect(addDays(isoDate, days)).toBe(expected);
+  });
+});
+
+describe("countDaysInclusive", () => {
+  it.each([
+    ["2026-12-01", "2026-12-01", 1],
+    ["2026-12-01", "2026-12-03", 3],
+    ["2026-12-30", "2027-01-02", 4],
+  ])("counts %s to %s as %d days", (startDate, endDate, expected) => {
+    expect(countDaysInclusive(startDate, endDate)).toBe(expected);
+  });
+});
+
+describe("isoDateAtOffset", () => {
+  it("keeps a late-evening timestamp on the viewer's local day", () => {
+    expect(isoDateAtOffset(Date.UTC(2026, 11, 3, 1, 0), 180)).toBe("2026-12-02");
+  });
+
+  it("moves an early-morning timestamp ahead for zones east of UTC", () => {
+    expect(isoDateAtOffset(Date.UTC(2026, 11, 2, 22, 0), -120)).toBe("2026-12-03");
+  });
+});
+
+describe("startOfDayAtOffset", () => {
+  it("returns local midnight as a UTC timestamp", () => {
+    expect(startOfDayAtOffset("2026-12-02", 180)).toBe(Date.UTC(2026, 11, 2, 3, 0));
   });
 });

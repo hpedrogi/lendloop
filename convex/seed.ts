@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import type { LoanStatus, ToolCategory, ToolCondition } from "./lib/constants";
+import { DAY_MS, type LoanStatus, type ToolCategory, type ToolCondition } from "./lib/constants";
 import { toIsoDate } from "./lib/dates";
 
 // Demo data for local development, run from the CLI only:
@@ -140,8 +140,6 @@ const SEED_LOANS: SeedLoan[] = [
   { toolKey: "mixer", borrower: "maria", startOffset: 3, endOffset: 4, status: "declined" },
   { toolKey: "trimmer", borrower: "maria", startOffset: 8, endOffset: 9, status: "cancelled" },
 ];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const seedSummaryValidator = v.object({
   users: v.number(),

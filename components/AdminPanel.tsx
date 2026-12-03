@@ -5,12 +5,14 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useUserSync } from "@/components/providers/UserSync";
 import { api } from "@/convex/_generated/api";
+import { AdminDashboard } from "./AdminDashboard";
 import { AdminListings } from "./AdminListings";
 import { AdminLoans } from "./AdminLoans";
 import { AdminUsers } from "./AdminUsers";
 import { Tabs } from "./Tabs";
 
 const ADMIN_TABS = [
+  { id: "overview", label: "Overview" },
   { id: "members", label: "Members" },
   { id: "listings", label: "Listings" },
   { id: "loans", label: "Loans" },
@@ -23,7 +25,10 @@ function isAdminTab(value: string | null): value is AdminTab {
   return ADMIN_TABS.some((tab) => tab.id === value);
 }
 
+const DEFAULT_TAB: AdminTab = "overview";
+
 const TAB_DESCRIPTIONS: Record<AdminTab, string> = {
+  overview: "How the neighborhood is lending, at a glance.",
   members: "Mark reliable lenders as Trusted Lenders.",
   listings: "Remove listings that break the rules.",
   loans: "Every loan in the neighborhood, newest first.",
@@ -41,7 +46,7 @@ export function AdminPanel() {
   // the same view; local state switches instantly without waiting on routing.
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     const requestedTab = searchParams.get(TAB_SEARCH_PARAM);
-    return isAdminTab(requestedTab) ? requestedTab : "members";
+    return isAdminTab(requestedTab) ? requestedTab : DEFAULT_TAB;
   });
 
   if (currentUser === undefined) {
@@ -74,6 +79,7 @@ export function AdminPanel() {
     <Tabs label="Admin sections" tabs={ADMIN_TABS} activeId={activeTab} onChange={selectTab}>
       <div className="space-y-4">
         <p className="text-sm text-ink-subtle">{TAB_DESCRIPTIONS[activeTab]}</p>
+        {activeTab === "overview" && <AdminDashboard />}
         {activeTab === "members" && <AdminUsers />}
         {activeTab === "listings" && <AdminListings />}
         {activeTab === "loans" && <AdminLoans />}
