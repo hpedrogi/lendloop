@@ -88,6 +88,15 @@ export function BellIcon() {
   );
 }
 
+export function AlarmIcon() {
+  return (
+    <Icon>
+      <circle cx="12" cy="13" r="7" />
+      <path d="M12 10v3l2 2M5 4L3 6M19 4l2 2" />
+    </Icon>
+  );
+}
+
 export function CheckIcon() {
   return (
     <Icon>

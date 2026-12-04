@@ -16,8 +16,8 @@ const TOOL: CatalogTool = {
   category: "power_tools",
   condition: "good",
   description: "18V with two batteries.",
+  imageUrl: null,
   isAvailable: true,
-  isOwnTool: false,
   isOwnerTrusted: false,
 };
 const TODAY = "2026-11-26";

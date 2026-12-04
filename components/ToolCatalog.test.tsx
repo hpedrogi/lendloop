@@ -5,9 +5,9 @@ import { ToolCatalog } from "./ToolCatalog";
 import type { ToolSummary } from "./ToolSummaryList";
 
 const TOOLS: ToolSummary[] = [
-  { name: "Cordless drill", category: "power_tools" },
-  { name: "Circular saw", category: "power_tools" },
-  { name: "Camping stove", category: "camping" },
+  { name: "Cordless drill", category: "power_tools", imageUrl: null },
+  { name: "Circular saw", category: "power_tools", imageUrl: null },
+  { name: "Camping stove", category: "camping", imageUrl: null },
 ];
 
 function getFilterGroup() {

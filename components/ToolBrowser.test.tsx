@@ -16,8 +16,8 @@ const DRILL: CatalogTool = {
   category: "power_tools",
   condition: "good",
   description: "18V with two batteries.",
+  imageUrl: null,
   isAvailable: true,
-  isOwnTool: false,
   isOwnerTrusted: false,
 };
 const TENT: CatalogTool = {
@@ -26,8 +26,8 @@ const TENT: CatalogTool = {
   category: "camping",
   condition: "fair",
   description: "Sleeps four.",
+  imageUrl: null,
   isAvailable: false,
-  isOwnTool: false,
   isOwnerTrusted: false,
 };
 

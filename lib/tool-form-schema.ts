@@ -3,6 +3,8 @@ import {
   TOOL_CATEGORIES,
   TOOL_CONDITIONS,
   TOOL_DESCRIPTION_MAX_LENGTH,
+  TOOL_IMAGES_MAX,
+  TOOL_IMAGES_MIN,
   TOOL_NAME_MAX_LENGTH,
 } from "@/convex/lib/constants";
 
@@ -38,3 +40,10 @@ export const EMPTY_TOOL_FORM: ToolFormValues = {
   condition: "",
   description: "",
 };
+
+// Only the count is checked here; type and size are checked when a photo is
+// picked, and the server re-checks everything against the stored files.
+export const toolImagesSchema = z
+  .array(z.unknown())
+  .min(TOOL_IMAGES_MIN, "Add at least one photo.")
+  .max(TOOL_IMAGES_MAX, `Keep it to ${TOOL_IMAGES_MAX} photos.`);

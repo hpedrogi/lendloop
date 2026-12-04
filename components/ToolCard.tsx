@@ -1,5 +1,6 @@
 import { TOOL_CATEGORY_LABELS, TOOL_CONDITION_LABELS } from "@/convex/lib/constants";
 import type { CatalogTool } from "@/lib/tool-filters";
+import { ToolCover } from "./ToolCover";
 import { TrustedLenderBadge } from "./TrustedLenderBadge";
 
 type ToolCardProps = {
@@ -9,33 +10,32 @@ type ToolCardProps = {
 
 export function ToolCard({ tool, onRequest }: ToolCardProps) {
   return (
-    <article className="flex h-full flex-col rounded-2xl border border-line bg-card p-5 shadow-sm transition-shadow hover:shadow-popover">
-      <div className="flex items-start justify-between gap-3">
-        <p className="font-mono text-xs text-ink-subtle uppercase">
-          {TOOL_CATEGORY_LABELS[tool.category]}
-        </p>
-        <AvailabilityBadge isAvailable={tool.isAvailable} />
-      </div>
-      <h2 className="mt-1 font-serif text-lg text-ink">{tool.name}</h2>
+    <article className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-sm transition-shadow hover:shadow-popover">
+      <ToolCover toolName={tool.name} imageUrl={tool.imageUrl} />
       {tool.isOwnerTrusted && (
-        <div className="mt-2">
-          <TrustedLenderBadge />
+        <div className="absolute top-3 right-3 z-10">
+          <TrustedLenderBadge variant="icon" />
         </div>
       )}
-      <dl className="mt-3 flex-1 space-y-2 text-sm">
-        <div className="flex gap-1.5">
-          <dt className="text-ink-subtle">Condition:</dt>
-          <dd className="font-medium text-ink-muted">{TOOL_CONDITION_LABELS[tool.condition]}</dd>
+      <div className="flex flex-1 flex-col p-5">
+        <div className="flex items-start justify-between gap-3">
+          <p className="font-mono text-xs text-ink-subtle uppercase">
+            {TOOL_CATEGORY_LABELS[tool.category]}
+          </p>
+          <AvailabilityBadge isAvailable={tool.isAvailable} />
         </div>
-        <div>
-          <dt className="sr-only">Description</dt>
-          <dd className="leading-relaxed text-ink-subtle">{tool.description}</dd>
-        </div>
-      </dl>
-      <div className="mt-5 border-t border-line pt-4">
-        {tool.isOwnTool ? (
-          <p className="text-xs text-ink-subtle">Your listing</p>
-        ) : (
+        <h2 className="mt-1 font-serif text-lg text-ink">{tool.name}</h2>
+        <dl className="mt-3 flex-1 space-y-2 text-sm">
+          <div className="flex gap-1.5">
+            <dt className="text-ink-subtle">Condition:</dt>
+            <dd className="font-medium text-ink-muted">{TOOL_CONDITION_LABELS[tool.condition]}</dd>
+          </div>
+          <div>
+            <dt className="sr-only">Description</dt>
+            <dd className="leading-relaxed text-ink-subtle">{tool.description}</dd>
+          </div>
+        </dl>
+        <div className="mt-5 border-t border-line pt-4">
           <button
             type="button"
             onClick={() => onRequest(tool)}
@@ -44,7 +44,7 @@ export function ToolCard({ tool, onRequest }: ToolCardProps) {
           >
             Request to borrow
           </button>
-        )}
+        </div>
       </div>
     </article>
   );

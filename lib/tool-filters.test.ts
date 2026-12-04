@@ -15,8 +15,8 @@ function makeTool(overrides: Partial<CatalogTool>): CatalogTool {
     category: "power_tools",
     condition: "good",
     description: "18V with two batteries.",
+    imageUrl: null,
     isAvailable: true,
-    isOwnTool: false,
     isOwnerTrusted: false,
     ...overrides,
   };
@@ -29,6 +29,7 @@ const TENT = makeTool({
   category: "camping",
   condition: "fair",
   description: "Sleeps four, waterproof.",
+  imageUrl: null,
   isAvailable: false,
 });
 const TOOLS = [DRILL, TENT];

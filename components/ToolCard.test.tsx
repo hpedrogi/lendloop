@@ -11,8 +11,8 @@ const TOOL: CatalogTool = {
   category: "power_tools",
   condition: "good",
   description: "18V with two batteries.",
+  imageUrl: "https://deployment.test/api/storage/drill",
   isAvailable: true,
-  isOwnTool: false,
   isOwnerTrusted: false,
 };
 
@@ -26,12 +26,32 @@ describe("ToolCard", () => {
     expect(screen.getByText("18V with two batteries.")).toBeInTheDocument();
   });
 
+  it("shows the cover photo", () => {
+    render(<ToolCard tool={TOOL} onRequest={vi.fn()} />);
+
+    expect(screen.getByRole("img", { name: "Photo of Cordless drill" })).toBeInTheDocument();
+  });
+
+  it("shows a decorative placeholder when the tool has no photos", () => {
+    render(<ToolCard tool={{ ...TOOL, imageUrl: null }} onRequest={vi.fn()} />);
+
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
   it("shows the Trusted Lender badge only on tools of trusted owners", () => {
     const { rerender } = render(<ToolCard tool={TOOL} onRequest={vi.fn()} />);
     expect(screen.queryByText("Trusted Lender")).not.toBeInTheDocument();
 
     rerender(<ToolCard tool={{ ...TOOL, isOwnerTrusted: true }} onRequest={vi.fn()} />);
     expect(screen.getByText("Trusted Lender")).toBeInTheDocument();
+  });
+
+  it("keeps the Trusted Lender label reachable by keyboard and screen readers", () => {
+    render(<ToolCard tool={{ ...TOOL, isOwnerTrusted: true }} onRequest={vi.fn()} />);
+
+    // The label is only faded out visually, so assistive tech still reads it.
+    const badge = screen.getByText("Trusted Lender").parentElement;
+    expect(badge).toHaveAttribute("tabindex", "0");
   });
 
   it.each([
@@ -50,12 +70,5 @@ describe("ToolCard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Request to borrow Cordless drill" }));
 
     expect(onRequest).toHaveBeenCalledWith(TOOL);
-  });
-
-  it("does not offer to borrow your own listing", () => {
-    render(<ToolCard tool={{ ...TOOL, isOwnTool: true }} onRequest={vi.fn()} />);
-
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getByText("Your listing")).toBeInTheDocument();
   });
 });

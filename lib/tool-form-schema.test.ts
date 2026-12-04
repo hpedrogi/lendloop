@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { TOOL_DESCRIPTION_MAX_LENGTH, TOOL_NAME_MAX_LENGTH } from "@/convex/lib/constants";
-import { toolFormSchema, type ToolFormInput } from "./tool-form-schema";
+import {
+  TOOL_DESCRIPTION_MAX_LENGTH,
+  TOOL_IMAGES_MAX,
+  TOOL_NAME_MAX_LENGTH,
+} from "@/convex/lib/constants";
+import { toolFormSchema, toolImagesSchema, type ToolFormInput } from "./tool-form-schema";
 
 const VALID: ToolFormInput = {
   name: "Cordless drill",
@@ -34,5 +38,24 @@ describe("toolFormSchema", () => {
     ["an unknown condition", { condition: "mint" }, ["condition"]],
   ])("rejects %s", (_case, override, path) => {
     expect(firstIssuePath({ ...VALID, ...override })).toEqual(path);
+  });
+});
+
+describe("toolImagesSchema", () => {
+  it.each([1, TOOL_IMAGES_MAX])("accepts %i photos", (count) => {
+    expect(toolImagesSchema.safeParse(Array.from({ length: count })).success).toBe(true);
+  });
+
+  it("asks for at least one photo", () => {
+    const result = toolImagesSchema.safeParse([]);
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0].message).toMatch(/at least one photo/);
+  });
+
+  it(`refuses more than ${TOOL_IMAGES_MAX} photos`, () => {
+    expect(toolImagesSchema.safeParse(Array.from({ length: TOOL_IMAGES_MAX + 1 })).success).toBe(
+      false,
+    );
   });
 });

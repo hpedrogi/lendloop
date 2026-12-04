@@ -1,8 +1,10 @@
 import { TOOL_CATEGORY_LABELS, type ToolCategory } from "@/convex/lib/constants";
+import { ToolCover } from "./ToolCover";
 
 export type ToolSummary = {
   name: string;
   category: ToolCategory;
+  imageUrl: string | null;
 };
 
 export function ToolSummaryList({ tools }: { tools: ToolSummary[] }) {
@@ -22,13 +24,7 @@ export function ToolSummaryList({ tools }: { tools: ToolSummary[] }) {
           key={`${tool.name}-${index}`}
           className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-sm transition-shadow hover:shadow-popover"
         >
-          {/* No photos: the public view exposes only name and category. */}
-          <div
-            aria-hidden="true"
-            className="flex h-28 items-center justify-center bg-gradient-to-br from-primary/10 via-muted to-primary-fixed/30 text-primary"
-          >
-            <ToolGlyph />
-          </div>
+          <ToolCover toolName={tool.name} imageUrl={tool.imageUrl} />
           <div className="flex flex-1 flex-col justify-between p-5">
             <div>
               <p className="mb-1 font-mono text-xs text-ink-subtle uppercase">
@@ -46,22 +42,6 @@ export function ToolSummaryList({ tools }: { tools: ToolSummary[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-function ToolGlyph() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="size-10 transition-transform duration-500 group-hover:scale-110"
-    >
-      <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z" />
-    </svg>
   );
 }
 

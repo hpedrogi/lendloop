@@ -16,6 +16,7 @@ const LADDER: MyListing = {
   category: "hand_tools",
   condition: "fair",
   description: "Three meters.",
+  images: [],
   isOwnerTrusted: false,
 };
 const removeTool = vi.fn();
