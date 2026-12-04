@@ -14,6 +14,8 @@ const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DATE_CONFLICT: "This tool is already booked for some of those dates. Try another range.",
   TOOL_ON_LOAN:
     "This tool is out on an approved loan. You can remove it once it has been returned.",
+  INVALID_IMAGE:
+    "One of the photos could not be used. Add 1 to 5 JPEG, PNG or WebP photos and try again.",
 };
 
 function isErrorCode(value: unknown): value is ErrorCode {
