@@ -56,12 +56,12 @@ well-documented solutions over clever ones.
 ### Public (signed-out)
 
 - [ ] Page with the LendLoop name and a short tagline
-- [ ] Read-only list of available tools showing **only `name` and `category`** (no owner data) — served by a dedicated public query with an explicit projection
+- [ ] Read-only list of available tools showing **only `name`, `category` and the cover photo URL** (no owner data, no storage ids) — served by a dedicated public query with an explicit projection
 - [ ] Sign-in button wired to Clerk
 
 ### Signed-in user
 
-- [ ] List a tool: `name`, `category` (`power_tools` | `garden` | `kitchen` | `camping` | ...), `condition`, short `description`
+- [ ] List a tool: `name`, `category` (`power_tools` | `garden` | `kitchen` | `camping` | ...), `condition`, short `description`, and 1–5 photos (the first is the cover, shown in the public list and the catalog)
 - [ ] Request to borrow a tool for a date range
 - [ ] Approve / decline requests on **own** tools
 - [ ] Mark a loan as returned
@@ -125,7 +125,7 @@ docker-compose.yml          n8n (+ its Postgres)
 ### Data model (initial proposal)
 
 - `users`: `clerkId` (index), `name`, `email`, `role` (`user` | `admin`), `isTrustedLender`
-- `tools`: `ownerId` (index), `name`, `category` (index), `condition`, `description`, `isActive`
+- `tools`: `ownerId` (index), `name`, `category` (index), `condition`, `description`, `imageIds` (1–5 `_storage` ids, first = cover), `isActive`
 - `loans`: `toolId` (index), `borrowerId` (index), `lenderId` (index), `startDate`, `endDate`, `status` (`requested` | `approved` | `declined` | `returned` | `cancelled`), `returnedAt`
 - `automationEvents`: `loanId` (index), `type` (`request_notification` | `overdue_reminder`), `status` (`sent` | `failed`), `idempotencyKey` (unique index), `createdAt`
 
@@ -143,7 +143,7 @@ docker-compose.yml          n8n (+ its Postgres)
 - **n8n → Convex:** HTTP endpoints in `convex/http.ts` verify the same scheme with `CONVEX_INBOUND_SECRET` (different secret per direction). Reject on missing/invalid signature with `401`, never leak why.
 - **Constant-time comparison** for signatures.
 - **Idempotent write-backs:** every write-back carries an `idempotencyKey` (e.g. `overdue_reminder:<loanId>:<YYYY-MM-DD>`); the mutation returns the existing record if the key already exists.
-- **Data minimization:** webhook payloads carry IDs, tool name, dates, status and the recipient's contact — nothing else. The public query returns only `name` and `category`.
+- **Data minimization:** webhook payloads carry IDs, tool name, dates, status and the recipient's contact — nothing else. The public query returns only `name`, `category` and the cover photo URL. Photos are re-encoded in the browser before upload so EXIF/GPS metadata never reaches storage.
 - **Secrets** only in `.env.local`, Convex env vars (`npx convex env set`) and n8n credentials. Never in code, tests, fixtures, or exported workflow JSON. Keep `.env.example` updated with every new variable (empty values).
 - **Retries:** n8n HTTP nodes with retry on fail (3 attempts, backoff); Convex action retries only on network/5xx, and records `failed` status after the last attempt.
 
