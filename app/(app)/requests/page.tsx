@@ -7,7 +7,7 @@ export default function MyRequestsPage() {
       <PageHeader
         eyebrow="Borrowing"
         title="My requests"
-        description="Tools you asked to borrow and the status of each request."
+        description="Tools you are borrowing right now and the requests still waiting for an answer."
       />
       <MyRequestsList />
     </section>

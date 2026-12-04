@@ -20,8 +20,10 @@ const PENDING: IncomingRequest = {
   status: "requested",
   toolName: "Cordless drill",
   toolCategory: "power_tools",
+  toolImageUrl: null,
   borrowerName: "Ana Borrower",
-  isLenderTrusted: false,
+  isBorrowerTrusted: false,
+  activity: [],
 };
 const APPROVED: IncomingRequest = {
   ...PENDING,
@@ -36,6 +38,18 @@ const RETURNED: IncomingRequest = {
   status: "returned",
   toolName: "Ladder",
 };
+const DECLINED: IncomingRequest = {
+  ...PENDING,
+  _id: "loan_declined" as Id<"loans">,
+  status: "declined",
+  toolName: "Hedge trimmer",
+};
+
+// LatestNotification has its own suite; here it only proves the row passes the events on.
+vi.mock("./LatestNotification", () => ({
+  LatestNotification: ({ activity }: { activity: unknown[] }) =>
+    activity.length > 0 ? <p>{activity.length} automation events</p> : null,
+}));
 
 const mutations = {
   "loans:approveLoan": vi.fn(),
@@ -118,8 +132,43 @@ describe("IncomingRequests", () => {
     expect(within(item).queryByText("Trusted Lender")).not.toBeInTheDocument();
   });
 
-  it("shows the Trusted Lender badge when the caller is a Trusted Lender", () => {
-    vi.mocked(useQuery).mockReturnValue([{ ...PENDING, isLenderTrusted: true }]);
+  it("shows the cover photo of the requested tool", () => {
+    vi.mocked(useQuery).mockReturnValue([
+      { ...PENDING, toolImageUrl: "https://deployment.test/api/storage/drill" },
+    ]);
+
+    render(<IncomingRequests />);
+
+    expect(
+      within(itemFor("Cordless drill")).getByRole("img", { name: "Photo of Cordless drill" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a decorative placeholder for a tool without photos", () => {
+    vi.mocked(useQuery).mockReturnValue([PENDING]);
+
+    render(<IncomingRequests />);
+
+    expect(within(itemFor("Cordless drill")).queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("shows the automation activity of each request", () => {
+    vi.mocked(useQuery).mockReturnValue([
+      {
+        ...PENDING,
+        activity: [
+          { type: "request_notification", status: "sent", notifiedStatus: "requested", at: 0 },
+        ],
+      },
+    ]);
+
+    render(<IncomingRequests />);
+
+    expect(within(itemFor("Cordless drill")).getByText("1 automation events")).toBeInTheDocument();
+  });
+
+  it("shows the Trusted Lender badge when the borrower is a Trusted Lender", () => {
+    vi.mocked(useQuery).mockReturnValue([{ ...PENDING, isBorrowerTrusted: true }]);
 
     render(<IncomingRequests />);
 
@@ -182,6 +231,107 @@ describe("IncomingRequests", () => {
         .getAllByRole("button")
         .map((button) => button.textContent),
     ).toEqual(["Ana Borrower"]);
+  });
+
+  it("separates requests awaiting an answer from the history", () => {
+    vi.mocked(useQuery).mockReturnValue([APPROVED, PENDING, RETURNED]);
+
+    render(<IncomingRequests />);
+
+    const pending = screen.getByRole("list", { name: "Requests awaiting your answer" });
+    expect(
+      within(pending)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Cordless drill"]);
+    const history = screen.getByRole("list", { name: "Request history" });
+    expect(
+      within(history)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Family tent", "Ladder"]);
+  });
+
+  it("says when no request is waiting for an answer", () => {
+    vi.mocked(useQuery).mockReturnValue([RETURNED]);
+
+    render(<IncomingRequests />);
+
+    expect(screen.getByText(/no requests are waiting for your answer/i)).toBeInTheDocument();
+  });
+
+  it("shows every history status by default, with its count", () => {
+    vi.mocked(useQuery).mockReturnValue([
+      APPROVED,
+      RETURNED,
+      { ...RETURNED, _id: "loan_r2" as Id<"loans"> },
+    ]);
+
+    render(<IncomingRequests />);
+
+    const filters = screen.getByRole("group", { name: "Show requests by status" });
+    expect(
+      within(filters)
+        .getAllByRole("button")
+        .map((button) => [button.textContent, button.getAttribute("aria-pressed")]),
+    ).toEqual([
+      ["Approved (1)", "true"],
+      ["Declined (0)", "true"],
+      ["Returned (2)", "true"],
+      ["Cancelled (0)", "true"],
+    ]);
+  });
+
+  it("hides and shows history requests as their status is toggled, several at once", async () => {
+    vi.mocked(useQuery).mockReturnValue([PENDING, APPROVED, DECLINED, RETURNED]);
+    render(<IncomingRequests />);
+    const filters = screen.getByRole("group", { name: "Show requests by status" });
+
+    await userEvent.click(within(filters).getByRole("button", { name: /approved/i }));
+    await userEvent.click(within(filters).getByRole("button", { name: /returned/i }));
+
+    expect(within(filters).getByRole("button", { name: /approved/i })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    const history = screen.getByRole("list", { name: "Request history" });
+    expect(
+      within(history)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Hedge trimmer"]);
+    // Pending requests are never filtered out.
+    expect(itemFor("Cordless drill")).toBeInTheDocument();
+
+    await userEvent.click(within(filters).getByRole("button", { name: /approved/i }));
+
+    expect(
+      within(history)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Family tent", "Hedge trimmer"]);
+  });
+
+  it("asks to pick a status when every history status is off", async () => {
+    vi.mocked(useQuery).mockReturnValue([APPROVED]);
+    render(<IncomingRequests />);
+    const filters = screen.getByRole("group", { name: "Show requests by status" });
+
+    for (const button of within(filters).getAllByRole("button")) {
+      await userEvent.click(button);
+    }
+
+    expect(screen.queryByRole("list", { name: "Request history" })).not.toBeInTheDocument();
+    expect(screen.getByText(/select a status to see its requests/i)).toBeInTheDocument();
+  });
+
+  it("says when no history request matches the selected statuses", async () => {
+    vi.mocked(useQuery).mockReturnValue([APPROVED]);
+    render(<IncomingRequests />);
+
+    await userEvent.click(screen.getByRole("button", { name: /approved \(1\)/i }));
+
+    expect(screen.getByText(/no requests with the selected statuses/i)).toBeInTheDocument();
   });
 
   it.each([
