@@ -13,6 +13,8 @@ const DRILL: AdminListing = {
   name: "Cordless drill",
   category: "power_tools",
   condition: "good",
+  description: "Two batteries and a charger.",
+  imageUrls: [],
   ownerName: "Mia Member",
   isOwnerTrusted: true,
 };
@@ -61,6 +63,30 @@ describe("AdminListings", () => {
     render(<AdminListings />);
 
     expect(screen.getByText(/no active listings/i)).toBeInTheDocument();
+  });
+
+  it("shows each listing's cover photo", () => {
+    vi.mocked(useQuery).mockReturnValue([
+      { ...DRILL, imageUrls: ["https://deployment.test/api/storage/drill"] },
+      ORPHAN,
+    ]);
+    render(<AdminListings />);
+
+    expect(screen.getByRole("img", { name: "Photo of Cordless drill" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Photo of Old ladder" })).not.toBeInTheDocument();
+  });
+
+  it("opens a read-only view of a listing when its card is clicked", async () => {
+    vi.mocked(useQuery).mockReturnValue([DRILL]);
+    render(<AdminListings />);
+
+    await userEvent.click(screen.getByRole("button", { name: "View Cordless drill" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Cordless drill" });
+    expect(within(dialog).getByText("Mia Member")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Description")).toHaveValue(
+      "Two batteries and a charger.",
+    );
   });
 
   it("lists every listing with its owner", () => {

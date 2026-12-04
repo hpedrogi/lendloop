@@ -2,7 +2,7 @@
 
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "@/convex/_generated/api";
 import {
   ADMIN_DASHBOARD_LOANS_LIMIT,
@@ -12,7 +12,9 @@ import {
 } from "@/convex/lib/constants";
 import { formatLocalIsoDate } from "@/lib/local-date";
 import { useToday } from "@/lib/use-today";
+import { AutomationHealth } from "./AutomationHealth";
 import { DailyRequestsChart } from "./DailyRequestsChart";
+import { Panel, Stat } from "./DashboardCards";
 import { DashboardDetailDialog, type DashboardDetail } from "./DashboardDetailDialog";
 import { LoanStatusBadge } from "./LoanStatusBadge";
 
@@ -37,7 +39,18 @@ function formatRating(value: number | null): string {
   return value === null ? NO_VALUE : `${formatDecimal(value)} / ${RETURN_RATING_MAX}`;
 }
 
-export function AdminDashboard() {
+export type AdminSection = "members" | "listings" | "loans";
+
+type AdminDashboardProps = {
+  // Opens the admin tab behind a total.
+  onOpenSection: (section: AdminSection) => void;
+};
+
+function formatTotal({ count, isCapped }: { count: number; isCapped: boolean }): string {
+  return isCapped ? `${count}+` : String(count);
+}
+
+export function AdminDashboard({ onOpenSection }: AdminDashboardProps) {
   const today = useToday();
   const [openDetail, setOpenDetail] = useState<DashboardDetail | null>(null);
   // "Today" is only known after hydration, in the admin's own time zone.
@@ -64,6 +77,31 @@ export function AdminDashboard() {
           undercount.
         </p>
       )}
+
+      <Panel title="Totals">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Stat
+            label="Members"
+            value={formatTotal(dashboard.totals.members)}
+            opensDialog={false}
+            onSelect={() => onOpenSection("members")}
+          />
+          <Stat
+            label="Listings"
+            value={formatTotal(dashboard.totals.listings)}
+            hint="Active listings"
+            opensDialog={false}
+            onSelect={() => onOpenSection("listings")}
+          />
+          <Stat
+            label="Loans"
+            value={formatTotal(dashboard.totals.loans)}
+            hint="All time, any status"
+            opensDialog={false}
+            onSelect={() => onOpenSection("loans")}
+          />
+        </div>
+      </Panel>
 
       <Panel title="Right now">
         <div className="grid gap-3 sm:grid-cols-3">
@@ -112,6 +150,8 @@ export function AdminDashboard() {
         </div>
       </Panel>
 
+      {today !== null && <AutomationHealth today={today} windowLabel={windowLabel} />}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="Loans by category" subtitle={windowLabel}>
           {dashboard.loansByCategory.length === 0 ? (
@@ -150,73 +190,6 @@ export function AdminDashboard() {
   );
 }
 
-function Panel({
-  title,
-  subtitle,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  children: ReactNode;
-}) {
-  const headingId = useId();
-  return (
-    <section
-      aria-labelledby={headingId}
-      className="rounded-2xl border border-line bg-card p-5 shadow-sm"
-    >
-      <h2 id={headingId} className="font-serif text-xl text-ink">
-        {title}
-      </h2>
-      {subtitle !== undefined && <p className="mt-1 text-xs text-ink-subtle">{subtitle}</p>}
-      <div className="mt-4">{children}</div>
-    </section>
-  );
-}
-
-type StatProps = {
-  label: string;
-  value: string;
-  hint?: string;
-  // Makes the card a button that opens the loans behind the number.
-  onSelect?: () => void;
-};
-
-function Stat({ label, value, hint, onSelect }: StatProps) {
-  const labelId = useId();
-  const valueId = useId();
-  const content = (
-    <>
-      <span id={labelId} className="block text-xs font-medium text-ink-subtle uppercase">
-        {label}
-      </span>
-      <span id={valueId} className="mt-1 block font-serif text-2xl text-ink">
-        {value}
-      </span>
-      {hint !== undefined && <span className="mt-1 block text-xs text-ink-subtle">{hint}</span>}
-    </>
-  );
-
-  if (onSelect === undefined) {
-    return (
-      <div role="group" aria-labelledby={labelId} className="rounded-xl bg-muted px-4 py-3">
-        {content}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      aria-haspopup="dialog"
-      aria-labelledby={`${labelId} ${valueId}`}
-      onClick={onSelect}
-      className="focus-ring w-full cursor-pointer rounded-xl bg-muted px-4 py-3 text-left transition-colors hover:bg-line"
-    >
-      {content}
-    </button>
-  );
-}
-
 type BreakdownItem = { key: string; label: ReactNode; count: number };
 
 // Horizontal bars in one hue: the labels carry identity, the length carries magnitude.
@@ -226,7 +199,15 @@ function BreakdownList({ label, items }: { label: string; items: BreakdownItem[]
     <ul aria-label={label} className="space-y-3">
       {items.map((item) => (
         <li key={item.key} className="grid grid-cols-[8rem_1fr_2.5rem] items-center gap-3">
-          <span className="truncate text-sm text-ink-muted">{item.label}</span>
+          {/* truncate clips overflow, which cut off the badges' borders, so it
+              only wraps plain-text labels. */}
+          <span className="flex min-w-0 items-center text-sm text-ink-muted">
+            {typeof item.label === "string" ? (
+              <span className="truncate">{item.label}</span>
+            ) : (
+              item.label
+            )}
+          </span>
           <span className="h-2 rounded-full bg-muted" aria-hidden="true">
             <span
               className="block h-full rounded-full bg-primary"

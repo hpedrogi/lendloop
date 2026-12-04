@@ -10,6 +10,8 @@ import { AdminDashboard, type AdminDashboardData } from "./AdminDashboard";
 
 vi.mock("convex/react", () => ({ useQuery: vi.fn() }));
 vi.mock("@/lib/use-today", () => ({ useToday: vi.fn() }));
+// Has its own query and its own tests; here it would only add a second useQuery call.
+vi.mock("./AutomationHealth", () => ({ AutomationHealth: () => null }));
 
 const TODAY = "2026-12-02";
 
@@ -34,8 +36,15 @@ const DASHBOARD: AdminDashboardData = {
   pendingCount: 2,
   activeCount: 3,
   overdueCount: 1,
+  totals: {
+    members: { count: 8, isCapped: false },
+    listings: { count: 15, isCapped: false },
+    loans: { count: 500, isCapped: true },
+  },
   isTruncated: false,
 };
+
+const openSection = vi.fn();
 
 // Numbers follow the viewer's locale, like the dates elsewhere in the app.
 function formatDecimal(value: number) {
@@ -72,12 +81,13 @@ describe("AdminDashboard", () => {
 
   beforeEach(() => {
     vi.mocked(useQuery).mockReset();
+    openSection.mockReset();
     vi.mocked(useToday).mockReturnValue(TODAY);
   });
 
   it("shows a loading state while the summary loads", () => {
     vi.mocked(useQuery).mockReturnValue(undefined);
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     expect(screen.getByText(/loading the overview/i)).toBeInTheDocument();
   });
@@ -85,14 +95,14 @@ describe("AdminDashboard", () => {
   it("waits for the local date before asking for the summary", () => {
     vi.mocked(useToday).mockReturnValue(null);
     vi.mocked(useQuery).mockReturnValue(undefined);
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     expect(vi.mocked(useQuery)).toHaveBeenLastCalledWith(expect.anything(), "skip");
   });
 
   it("asks for the summary with the admin's local date and time zone", () => {
     vi.mocked(useQuery).mockReturnValue(DASHBOARD);
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     expect(vi.mocked(useQuery)).toHaveBeenLastCalledWith(expect.anything(), {
       today: TODAY,
@@ -100,9 +110,33 @@ describe("AdminDashboard", () => {
     });
   });
 
+  it("shows the totals, with a plus sign when a total is capped", () => {
+    vi.mocked(useQuery).mockReturnValue(DASHBOARD);
+    render(<AdminDashboard onOpenSection={openSection} />);
+
+    expect(getStat("Members").getByText("8")).toBeInTheDocument();
+    expect(getStat("Listings").getByText("15")).toBeInTheDocument();
+    expect(getStat("Loans").getByText("500+")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Members", "members"],
+    ["Listings", "listings"],
+    ["Loans", "loans"],
+  ])("opens the %s tab from its total", async (label, section) => {
+    vi.mocked(useQuery).mockReturnValue(DASHBOARD);
+    render(<AdminDashboard onOpenSection={openSection} />);
+
+    const button = screen.getByRole("button", { name: new RegExp(`^${label} `) });
+    expect(button).not.toHaveAttribute("aria-haspopup");
+    await userEvent.click(button);
+
+    expect(openSection).toHaveBeenCalledWith(section);
+  });
+
   it("shows the headline numbers with their units", () => {
     vi.mocked(useQuery).mockReturnValue(DASHBOARD);
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     expect(getStat("Requests").getByText("12")).toBeInTheDocument();
     expect(getStat("Average loan").getByText(`${formatDecimal(10 / 3)} days`)).toBeInTheDocument();
@@ -120,7 +154,7 @@ describe("AdminDashboard", () => {
       approvalRate: null,
       averageReturnRating: null,
     });
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     expect(getStat("Average loan").getByText("—")).toBeInTheDocument();
     expect(getStat("Approval rate").getByText("—")).toBeInTheDocument();
@@ -129,7 +163,7 @@ describe("AdminDashboard", () => {
 
   it("breaks loans down by category and status", () => {
     vi.mocked(useQuery).mockReturnValue(DASHBOARD);
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     const categories = within(screen.getByRole("list", { name: "Loans by category" }));
     expect(categories.getAllByRole("listitem")).toHaveLength(2);
@@ -141,7 +175,7 @@ describe("AdminDashboard", () => {
 
   it("warns when the summary only covers the most recent loans", () => {
     vi.mocked(useQuery).mockReturnValue({ ...DASHBOARD, isTruncated: true });
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     expect(
       screen.getByText(new RegExp(`latest ${ADMIN_DASHBOARD_LOANS_LIMIT} loans`, "i")),
@@ -154,7 +188,7 @@ describe("AdminDashboard", () => {
     ["Overdue loans", { kind: "overdue" }],
   ])("opens the details behind the %s card", async (name, detail) => {
     mockQueries();
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name} `) }));
 
@@ -167,7 +201,7 @@ describe("AdminDashboard", () => {
 
   it("opens a day's requests from the chart", async () => {
     mockQueries();
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
 
     await userEvent.click(
       screen.getByRole("button", { name: `${formatLocalIsoDate("2026-12-01")}: 4 requests` }),
@@ -180,7 +214,7 @@ describe("AdminDashboard", () => {
 
   it("closes the details dialog", async () => {
     mockQueries();
-    render(<AdminDashboard />);
+    render(<AdminDashboard onOpenSection={openSection} />);
     await userEvent.click(screen.getByRole("button", { name: /^Active loans / }));
 
     await userEvent.click(screen.getByRole("button", { name: "Close" }));

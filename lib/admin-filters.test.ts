@@ -39,6 +39,8 @@ const DRILL: AdminListing = {
   name: "Cordless drill",
   category: "power_tools",
   condition: "good",
+  description: "",
+  imageUrls: [],
   ownerName: "Mia Member",
   isOwnerTrusted: true,
 };
@@ -65,8 +67,10 @@ const TENT_LOAN: AdminLoan = {
   status: "approved",
   toolName: "Family tent",
   toolCategory: "camping",
+  toolImageUrl: null,
   borrowerName: "Ana Borrower",
   lenderName: "Tom Plain",
+  activity: [],
 };
 const ORPHAN_LOAN: AdminLoan = {
   ...TENT_LOAN,

@@ -18,8 +18,10 @@ import {
 } from "@/lib/admin-filters";
 import { FIELD_CLASS, LABEL_CLASS } from "@/lib/form-styles";
 import { AdminFilterBar, NoFilterMatches } from "./AdminFilterBar";
+import { AdminListingDialog } from "./AdminListingDialog";
 import { FeedbackBanner, type Feedback } from "./FeedbackBanner";
 import { RemoveToolDialog } from "./RemoveToolDialog";
+import { ToolCover } from "./ToolCover";
 import { TrustedLenderBadge } from "./TrustedLenderBadge";
 
 function isToolCategory(value: string): value is ToolCategory {
@@ -29,6 +31,7 @@ function isToolCategory(value: string): value is ToolCategory {
 export function AdminListings() {
   const listings = useQuery(api.admin.listAllTools, {});
   const [toolToRemove, setToolToRemove] = useState<AdminListing | null>(null);
+  const [toolToView, setToolToView] = useState<AdminListing | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [filters, setFilters] = useState<ListingFilters>(EMPTY_LISTING_FILTERS);
 
@@ -65,11 +68,12 @@ export function AdminListings() {
       {visibleListings.length === 0 ? (
         <NoFilterMatches noun="listings" />
       ) : (
-        <ul className="space-y-3" aria-label="All listings">
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="All listings">
           {visibleListings.map((listing) => (
-            <li key={listing._id}>
-              <ListingRow
+            <li key={listing._id} className="flex">
+              <ListingCard
                 listing={listing}
+                onView={() => setToolToView(listing)}
                 onRemove={() => {
                   setFeedback(null);
                   setToolToRemove(listing);
@@ -78,6 +82,13 @@ export function AdminListings() {
             </li>
           ))}
         </ul>
+      )}
+      {toolToView !== null && (
+        <AdminListingDialog
+          key={toolToView._id}
+          listing={toolToView}
+          onClose={() => setToolToView(null)}
+        />
       )}
       {toolToRemove !== null && (
         <RemoveToolDialog
@@ -155,28 +166,54 @@ function ListingFilterBar({
   );
 }
 
-function ListingRow({ listing, onRemove }: { listing: AdminListing; onRemove: () => void }) {
+// The remove button stays visible instead of appearing on hover: hover-only
+// controls are unreachable on touch screens and easy to miss with a keyboard.
+// The whole card opens the read-only view through the title button, whose
+// ::after covers the card; the remove button sits above it, since buttons
+// cannot be nested.
+function ListingCard({
+  listing,
+  onView,
+  onRemove,
+}: {
+  listing: AdminListing;
+  onView: () => void;
+  onRemove: () => void;
+}) {
   return (
-    <article className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-card p-5 shadow-sm">
-      <div>
+    <article className="relative flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-sm transition-colors focus-within:border-line-strong hover:border-line-strong">
+      <ToolCover toolName={listing.name} imageUrl={listing.imageUrls[0] ?? null} />
+      <div className="flex-1 p-5">
         <p className="font-mono text-xs text-ink-subtle uppercase">
           {TOOL_CATEGORY_LABELS[listing.category]} · {TOOL_CONDITION_LABELS[listing.condition]}
         </p>
-        <h3 className="mt-1 font-serif text-lg text-ink">{listing.name}</h3>
+        <h3 className="mt-1 font-serif text-lg text-ink">
+          <button
+            type="button"
+            onClick={onView}
+            aria-haspopup="dialog"
+            aria-label={`View ${listing.name}`}
+            className="focus-ring cursor-pointer rounded text-left after:absolute after:inset-0 after:content-['']"
+          >
+            {listing.name}
+          </button>
+        </h3>
         <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-muted">
           <span>Listed by {listing.ownerName ?? "a former member"}</span>
           {listing.isOwnerTrusted && <TrustedLenderBadge />}
         </div>
       </div>
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-haspopup="dialog"
-        aria-label={`Remove ${listing.name}`}
-        className="focus-ring rounded-full border border-line px-4 py-2 text-xs font-semibold text-error transition hover:bg-muted"
-      >
-        Remove
-      </button>
+      <div className="relative z-10 border-t border-line bg-card px-5 py-3">
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-haspopup="dialog"
+          aria-label={`Remove ${listing.name}`}
+          className="focus-ring w-full rounded-full border border-line px-4 py-2 text-xs font-semibold text-error transition hover:bg-muted"
+        >
+          Remove
+        </button>
+      </div>
     </article>
   );
 }

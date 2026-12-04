@@ -50,11 +50,7 @@ export function Tabs<T extends string>({
 
   return (
     <div className="space-y-6">
-      <div
-        role="tablist"
-        aria-label={label}
-        className="flex gap-1 overflow-x-auto border-b border-line"
-      >
+      <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 border-b border-line">
         {tabs.map((tab) => {
           const isActive = tab.id === activeId;
           return (

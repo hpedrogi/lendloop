@@ -17,8 +17,10 @@ const LOAN: AdminLoan = {
   status: "approved",
   toolName: "Family tent",
   toolCategory: "camping",
+  toolImageUrl: null,
   borrowerName: "Ana Borrower",
   lenderName: "Mia Member",
+  activity: [],
 };
 const ORPHAN: AdminLoan = {
   ...LOAN,
@@ -28,6 +30,11 @@ const ORPHAN: AdminLoan = {
   toolCategory: null,
   borrowerName: null,
 };
+
+// The dialog has its own query and suite; here it only shows which loan it opened for.
+vi.mock("./LoanNotificationsDialog", () => ({
+  LoanNotificationsDialog: ({ loanId }: { loanId: string }) => <p>Notifications of {loanId}</p>,
+}));
 
 describe("AdminLoans", () => {
   beforeEach(() => {
@@ -60,6 +67,33 @@ describe("AdminLoans", () => {
     expect(within(loanRow).getByText("Approved")).toBeInTheDocument();
     expect(within(orphanRow).getByRole("heading", { name: "Removed tool" })).toBeInTheDocument();
     expect(within(orphanRow).getByText(/a former member/)).toBeInTheDocument();
+  });
+
+  it("sums up the latest notification and opens the loan's full history from it", async () => {
+    vi.mocked(useQuery).mockReturnValue([
+      {
+        ...LOAN,
+        activity: [
+          { type: "overdue_reminder", status: "failed", notifiedStatus: null, at: Date.now() },
+          { type: "request_notification", status: "sent", notifiedStatus: "approved", at: 0 },
+        ],
+      },
+    ]);
+    render(<AdminLoans />);
+
+    const button = screen.getByRole("button", { name: /Overdue reminder failed/ });
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.queryByText(/Approval notice/)).not.toBeInTheDocument();
+    await userEvent.click(button);
+
+    expect(screen.getByText("Notifications of loan_tent")).toBeInTheDocument();
+  });
+
+  it("says so when a loan has no notifications yet", () => {
+    vi.mocked(useQuery).mockReturnValue([LOAN]);
+    render(<AdminLoans />);
+
+    expect(screen.getByText("No notifications yet")).toBeInTheDocument();
   });
 
   it("asks for all loans by default and filters by the chosen status", async () => {

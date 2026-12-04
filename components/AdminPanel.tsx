@@ -79,7 +79,7 @@ export function AdminPanel() {
     <Tabs label="Admin sections" tabs={ADMIN_TABS} activeId={activeTab} onChange={selectTab}>
       <div className="space-y-4">
         <p className="text-sm text-ink-subtle">{TAB_DESCRIPTIONS[activeTab]}</p>
-        {activeTab === "overview" && <AdminDashboard />}
+        {activeTab === "overview" && <AdminDashboard onOpenSection={selectTab} />}
         {activeTab === "members" && <AdminUsers />}
         {activeTab === "listings" && <AdminListings />}
         {activeTab === "loans" && <AdminLoans />}

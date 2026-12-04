@@ -25,8 +25,10 @@ const DATA: DashboardDetailData = {
       status: "approved",
       toolName: "Tent",
       toolCategory: "camping",
+      toolImageUrl: null,
       borrowerName: "Ana",
       lenderName: "Bruno",
+      activity: [],
     },
     {
       _id: "loan_drill" as Id<"loans">,
@@ -36,8 +38,10 @@ const DATA: DashboardDetailData = {
       status: "approved",
       toolName: null,
       toolCategory: null,
+      toolImageUrl: null,
       borrowerName: null,
       lenderName: "Bruno",
+      activity: [],
     },
   ],
   isTruncated: false,
@@ -94,7 +98,7 @@ describe("DashboardDetailDialog", () => {
     const rows = within(within(dialog).getByRole("list")).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("Tent")).toBeInTheDocument();
-    expect(within(rows[0]).getByText(/Ana borrowing from Bruno/)).toBeInTheDocument();
+    expect(rows[0]).toHaveTextContent("Ana borrowing from Bruno");
     expect(within(rows[1]).getByText("Removed tool")).toBeInTheDocument();
   });
 
