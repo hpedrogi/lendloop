@@ -187,7 +187,10 @@ export const seedDemoData = internalMutation({
     const tools: Record<string, { toolId: Id<"tools">; ownerId: Id<"users"> }> = {};
     for (const { key, owner, ...tool } of SEED_TOOLS) {
       const ownerId = userIds[owner];
-      tools[key] = { toolId: await ctx.db.insert("tools", { ...tool, ownerId }), ownerId };
+      // A mutation cannot store files, so demo tools start without photos and
+      // the catalogs show their placeholder.
+      const toolId = await ctx.db.insert("tools", { ...tool, ownerId, imageIds: [] });
+      tools[key] = { toolId, ownerId };
     }
 
     const now = Date.now();
@@ -200,6 +203,10 @@ export const seedDemoData = internalMutation({
         startDate: toIsoDate(now + loan.startOffset * DAY_MS),
         endDate: toIsoDate(now + loan.endOffset * DAY_MS),
         status: loan.status,
+        // Approved the day before it starts, like a lender answering in time.
+        ...((loan.status === "approved" || loan.status === "returned") && {
+          approvedAt: now + (loan.startOffset - 1) * DAY_MS,
+        }),
         ...(loan.returnedOffset !== undefined && {
           returnedAt: now + loan.returnedOffset * DAY_MS,
         }),

@@ -1,18 +1,24 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import { loadLoanActivity, loanActivityValidator } from "./lib/activity";
 import { requireUser } from "./lib/auth";
+import { getCoverUrl } from "./lib/images";
+import { lifecycleStepValidator, loadLoanLifecycle } from "./lib/lifecycle";
 import { hasApprovedLoanOverlapping } from "./lib/availability";
 import { loadTrustedLenderFlags } from "./lib/trust";
 import {
   BOOKED_RANGES_LIMIT,
   BORROWER_HISTORY_LIMIT,
   INCOMING_REQUESTS_LIMIT,
+  LENT_ITEMS_LIMIT,
   MY_REQUESTS_LIMIT,
+  MY_REQUESTS_STATUSES,
   type ErrorCode,
 } from "./lib/constants";
 import { earliestBookableDate, isIsoDate, isValidDateRange } from "./lib/dates";
 import { normalizeReturnFeedback } from "./lib/feedback";
+import { notifyLoanStatusChange } from "./lib/notifications";
 import { assertLoanTransition } from "./lib/transitions";
 import { loanStatusValidator, toolCategoryValidator } from "./lib/validators";
 
@@ -39,7 +45,7 @@ export const requestLoan = mutation({
 
     // The lender is copied from the tool, never from the client, so the
     // owner's "Incoming requests" view can query loans by index.
-    return await ctx.db.insert("loans", {
+    const loanId = await ctx.db.insert("loans", {
       toolId,
       borrowerId: borrower._id,
       lenderId: tool.ownerId,
@@ -47,6 +53,12 @@ export const requestLoan = mutation({
       endDate,
       status: "requested",
     });
+    await notifyLoanStatusChange(
+      ctx,
+      { _id: loanId, borrowerId: borrower._id, lenderId: tool.ownerId },
+      "requested",
+    );
+    return loanId;
   },
 });
 
@@ -85,7 +97,9 @@ export const listBookedRanges = query({
   },
 });
 
-// The borrower's own requests. The borrower comes from the identity, so a
+// The borrower's own pending and approved loans: what they are waiting for or
+// holding right now. Finished and refused ones are left out, since the screen
+// has nothing to show for them. The borrower comes from the identity, so a
 // caller can never list someone else's loans. Only the lender's Trusted
 // Lender badge is shown; who they are stays out until a feature needs it.
 export const listMyRequests = query({
@@ -95,23 +109,35 @@ export const listMyRequests = query({
       _id: v.id("loans"),
       // When the request was sent: the loan document's creation time.
       requestedAt: v.number(),
+      approvedAt: v.union(v.number(), v.null()),
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
-      // Null when the tool document was deleted; the loan history still matters.
+      // Null when the tool document was deleted; the loan still matters.
       toolName: v.union(v.string(), v.null()),
       toolCategory: v.union(toolCategoryValidator, v.null()),
+      toolImageUrl: v.union(v.string(), v.null()),
       isLenderTrusted: v.boolean(),
     }),
   ),
   handler: async (ctx) => {
     const borrower = await requireUser(ctx);
 
-    const loans = await ctx.db
-      .query("loans")
-      .withIndex("by_borrowerId", (q) => q.eq("borrowerId", borrower._id))
-      .order("desc")
-      .take(MY_REQUESTS_LIMIT);
+    const byStatus = await Promise.all(
+      MY_REQUESTS_STATUSES.map((status) =>
+        ctx.db
+          .query("loans")
+          .withIndex("by_borrowerId_and_status", (q) =>
+            q.eq("borrowerId", borrower._id).eq("status", status),
+          )
+          .order("desc")
+          .take(MY_REQUESTS_LIMIT),
+      ),
+    );
+    const loans = byStatus
+      .flat()
+      .sort((a, b) => b._creationTime - a._creationTime)
+      .slice(0, MY_REQUESTS_LIMIT);
 
     const isLenderTrusted = await loadTrustedLenderFlags(
       ctx,
@@ -121,14 +147,18 @@ export const listMyRequests = query({
     return Promise.all(
       loans.map(async (loan) => {
         const tool = await ctx.db.get("tools", loan.toolId);
+        // Only the cover's serving URL leaves the query, never the storage ids.
+        const toolImageUrl = tool === null ? null : await getCoverUrl(ctx, tool);
         return {
           _id: loan._id,
           requestedAt: loan._creationTime,
+          approvedAt: loan.approvedAt ?? null,
           startDate: loan.startDate,
           endDate: loan.endDate,
           status: loan.status,
           toolName: tool?.name ?? null,
           toolCategory: tool?.category ?? null,
+          toolImageUrl,
           isLenderTrusted: isLenderTrusted.get(loan.lenderId) ?? false,
         };
       }),
@@ -149,8 +179,10 @@ export const listIncomingRequests = query({
       status: loanStatusValidator,
       toolName: v.union(v.string(), v.null()),
       toolCategory: v.union(toolCategoryValidator, v.null()),
+      toolImageUrl: v.union(v.string(), v.null()),
       borrowerName: v.union(v.string(), v.null()),
-      isLenderTrusted: v.boolean(),
+      isBorrowerTrusted: v.boolean(),
+      activity: v.array(loanActivityValidator),
     }),
   ),
   handler: async (ctx) => {
@@ -164,10 +196,13 @@ export const listIncomingRequests = query({
 
     return Promise.all(
       loans.map(async (loan) => {
-        const [tool, borrower] = await Promise.all([
+        const [tool, borrower, activity] = await Promise.all([
           ctx.db.get("tools", loan.toolId),
           ctx.db.get("users", loan.borrowerId),
+          loadLoanActivity(ctx, loan._id),
         ]);
+        // Only the cover's serving URL leaves the query, never the storage ids.
+        const toolImageUrl = tool === null ? null : await getCoverUrl(ctx, tool);
         return {
           _id: loan._id,
           requestedAt: loan._creationTime,
@@ -176,9 +211,66 @@ export const listIncomingRequests = query({
           status: loan.status,
           toolName: tool?.name ?? null,
           toolCategory: tool?.category ?? null,
+          toolImageUrl,
           borrowerName: borrower?.name ?? null,
-          // The caller is the lender on every row.
-          isLenderTrusted: lender.isTrustedLender,
+          // The lender decides on the request, so the badge is about who is asking.
+          isBorrowerTrusted: borrower?.isTrustedLender ?? false,
+          activity,
+        };
+      }),
+    );
+  },
+});
+
+// The caller's tools that are out right now, with each loan's automation
+// timeline. `today` comes from the client because a query cannot read the
+// clock; it only decides which reminders are due, never what is returned.
+export const listMyLentItems = query({
+  args: { today: v.string() },
+  returns: v.array(
+    v.object({
+      _id: v.id("loans"),
+      startDate: v.string(),
+      endDate: v.string(),
+      toolName: v.union(v.string(), v.null()),
+      toolCategory: v.union(toolCategoryValidator, v.null()),
+      toolImageUrl: v.union(v.string(), v.null()),
+      borrowerName: v.union(v.string(), v.null()),
+      lifecycle: v.array(lifecycleStepValidator),
+    }),
+  ),
+  handler: async (ctx, { today }) => {
+    const lender = await requireUser(ctx);
+    if (!isIsoDate(today)) {
+      throw new ConvexError({ code: "INVALID_INPUT" satisfies ErrorCode });
+    }
+
+    const loans = await ctx.db
+      .query("loans")
+      .withIndex("by_lenderId_and_status", (q) =>
+        q.eq("lenderId", lender._id).eq("status", "approved"),
+      )
+      .order("desc")
+      .take(LENT_ITEMS_LIMIT);
+
+    return Promise.all(
+      loans.map(async (loan) => {
+        const [tool, borrower, lifecycle] = await Promise.all([
+          ctx.db.get("tools", loan.toolId),
+          ctx.db.get("users", loan.borrowerId),
+          loadLoanLifecycle(ctx, loan, today),
+        ]);
+        // Only the cover's serving URL leaves the query, never the storage ids.
+        const toolImageUrl = tool === null ? null : await getCoverUrl(ctx, tool);
+        return {
+          _id: loan._id,
+          startDate: loan.startDate,
+          endDate: loan.endDate,
+          toolName: tool?.name ?? null,
+          toolCategory: tool?.category ?? null,
+          toolImageUrl,
+          borrowerName: borrower?.name ?? null,
+          lifecycle,
         };
       }),
     );
@@ -280,7 +372,8 @@ export const approveLoan = mutation({
       throw new ConvexError({ code: "DATE_CONFLICT" satisfies ErrorCode });
     }
 
-    await ctx.db.patch("loans", loanId, { status: "approved" });
+    await ctx.db.patch("loans", loanId, { status: "approved", approvedAt: Date.now() });
+    await notifyLoanStatusChange(ctx, loan, "approved");
     return null;
   },
 });
@@ -294,6 +387,7 @@ export const declineLoan = mutation({
     assertLoanTransition(loan.status, "declined");
 
     await ctx.db.patch("loans", loanId, { status: "declined" });
+    await notifyLoanStatusChange(ctx, loan, "declined");
     return null;
   },
 });
@@ -316,6 +410,7 @@ export const markLoanReturned = mutation({
       returnRating: feedback.rating,
       returnComment: feedback.comment,
     });
+    await notifyLoanStatusChange(ctx, loan, "returned");
     return null;
   },
 });

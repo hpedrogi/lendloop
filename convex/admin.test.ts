@@ -1,16 +1,26 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
+import type { FunctionArgs } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   ADMIN_DASHBOARD_LOANS_LIMIT,
   ADMIN_LOANS_LIMIT,
   ADMIN_TOOLS_LIMIT,
+  ADMIN_TOTALS_LIMIT,
   ADMIN_USERS_LIMIT,
+  AUTOMATION_FAILURE_LOG_LIMIT,
+  LOAN_AUTOMATION_LIMIT,
 } from "./lib/constants";
 import schema from "./schema";
-import { createLoan, createTool, createUser } from "./test.factories";
+import {
+  createAutomationEvent,
+  createLoan,
+  createTool,
+  createUser,
+  storeImage,
+} from "./test.factories";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -54,10 +64,28 @@ describe("admin.listAllTools", () => {
         name: "Cordless drill",
         category: "power_tools",
         condition: "good",
+        description: expect.any(String),
+        imageUrls: [],
         ownerName: "Mia Member",
         isOwnerTrusted: true,
       },
     ]);
+  });
+
+  it("returns the photo URLs in order, never the storage ids", async () => {
+    const t = convexTest(schema, modules);
+    const { memberId } = await seedAdminAndMember(t);
+    const cover = await storeImage(t, { content: "cover" });
+    const second = await storeImage(t, { content: "second" });
+    await createTool(t, { ownerId: memberId, imageIds: [cover, second] });
+
+    const [tool] = await t.withIdentity(ADMIN).query(api.admin.listAllTools, {});
+
+    expect(tool.imageUrls).toEqual([
+      await t.run((ctx) => ctx.storage.getUrl(cover)),
+      await t.run((ctx) => ctx.storage.getUrl(second)),
+    ]);
+    expect(tool).not.toHaveProperty("imageIds");
   });
 
   it("reports a deleted owner as null instead of failing", async () => {
@@ -200,9 +228,28 @@ describe("admin.listAllLoans", () => {
       status: "approved",
       toolName: "Tent",
       toolCategory: "camping",
+      toolImageUrl: null,
       borrowerName: "Ada Admin",
       lenderName: "Mia Member",
+      activity: [],
     });
+  });
+
+  it("includes each loan's latest automation activity", async () => {
+    const t = convexTest(schema, modules);
+    const { approvedId } = await seedLoans(t);
+    await createAutomationEvent(t, {
+      loanId: approvedId,
+      type: "overdue_reminder",
+      status: "failed",
+      idempotencyKey: `overdue_reminder:${approvedId}:2026-12-02`,
+    });
+
+    const loans = await t.withIdentity(ADMIN).query(api.admin.listAllLoans, {});
+
+    expect(loans.find((loan) => loan._id === approvedId)?.activity).toEqual([
+      { type: "overdue_reminder", status: "failed", notifiedStatus: null, at: expect.any(Number) },
+    ]);
   });
 
   it("filters by status", async () => {
@@ -461,6 +508,42 @@ describe("admin.getDashboard", () => {
     ]);
   });
 
+  it("counts every member, active listing and loan, however old", async () => {
+    const t = convexTest(schema, modules);
+    const parties = await seedTool(t);
+    await createTool(t, { ownerId: parties.lenderId, isActive: false });
+    await createLoanRequestedAt(t, "2026-01-01T10:00:00Z", { ...parties, status: "returned" });
+    await createLoanRequestedAt(t, "2026-12-01T10:00:00Z", { ...parties, status: "requested" });
+
+    const { totals } = await t.withIdentity(ADMIN).query(api.admin.getDashboard, UTC);
+
+    expect(totals).toEqual({
+      members: { count: 2, isCapped: false },
+      listings: { count: 1, isCapped: false },
+      loans: { count: 2, isCapped: false },
+    });
+  });
+
+  it(`caps each total at ${ADMIN_TOTALS_LIMIT} and says so`, async () => {
+    const t = convexTest(schema, modules);
+    await seedTool(t);
+    await t.run(async (ctx) => {
+      for (let index = 0; index < ADMIN_TOTALS_LIMIT; index++) {
+        await ctx.db.insert("users", {
+          clerkId: `user_${index}`,
+          name: `Member ${index}`,
+          email: `member${index}@example.test`,
+          role: "user",
+          isTrustedLender: false,
+        });
+      }
+    });
+
+    const { totals } = await t.withIdentity(ADMIN).query(api.admin.getDashboard, UTC);
+
+    expect(totals.members).toEqual({ count: ADMIN_TOTALS_LIMIT, isCapped: true });
+  });
+
   it("leaves older requests out of the window but still counts them as overdue", async () => {
     const t = convexTest(schema, modules);
     const parties = await seedTool(t);
@@ -524,6 +607,7 @@ describe("admin.getDashboard", () => {
       "pendingCount",
       "requestCount",
       "requestsPerDay",
+      "totals",
       "windowStart",
     ]);
     expect(JSON.stringify(dashboard)).not.toContain(parties.borrowerId);
@@ -618,8 +702,10 @@ describe("admin.listDashboardLoans", () => {
           status: "requested",
           toolName: "Tent",
           toolCategory: "camping",
+          toolImageUrl: null,
           borrowerName: "Ada Admin",
           lenderName: "Mia Member",
+          activity: [],
         },
       ],
       isTruncated: false,
@@ -736,6 +822,441 @@ describe("admin.listDashboardLoans", () => {
       t
         .withIdentity(MEMBER)
         .query(api.admin.listDashboardLoans, { ...UTC, detail: { kind: "pending" } }),
+    ).rejects.toThrow(/FORBIDDEN/);
+  });
+});
+
+describe("admin.getAutomationHealth", () => {
+  const TODAY = "2026-12-02";
+  const UTC = { today: TODAY, timezoneOffsetMinutes: 0 };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Creation times drive the window, so each row is inserted at a pinned time.
+  function at(time: string) {
+    vi.setSystemTime(new Date(time));
+  }
+
+  async function seedLoans(t: TestBackend) {
+    vi.useFakeTimers();
+    at("2026-09-01T00:00:00Z");
+    const { adminId, memberId } = await seedAdminAndMember(t);
+    const toolId = await createTool(t, { ownerId: memberId, name: "Family tent" });
+    const parties = { toolId, borrowerId: adminId, lenderId: memberId };
+    const requestedId = await createLoan(t, { ...parties, status: "requested" });
+    // Its start reminder is due tomorrow.
+    const startsTomorrowId = await createLoan(t, {
+      ...parties,
+      status: "approved",
+      startDate: "2026-12-03",
+      endDate: "2026-12-10",
+    });
+    return { requestedId, startsTomorrowId };
+  }
+
+  async function logFailure(
+    t: TestBackend,
+    failure: Omit<Doc<"automationFailures">, "_id" | "_creationTime" | "type"> & {
+      type?: Doc<"automationFailures">["type"];
+    },
+  ) {
+    return t.run((ctx) =>
+      ctx.db.insert("automationFailures", { type: "request_notification", ...failure }),
+    );
+  }
+
+  it("counts outcomes in the window, queued retries and today's and tomorrow's reminders", async () => {
+    const t = convexTest(schema, modules);
+    const { requestedId: loanId } = await seedLoans(t);
+
+    at("2026-10-01T10:00:00Z");
+    await createAutomationEvent(t, { loanId, status: "sent" });
+    at("2026-11-20T10:00:00Z");
+    await createAutomationEvent(t, { loanId, status: "sent" });
+    await createAutomationEvent(t, { loanId, status: "failed" });
+    at("2026-12-01T10:00:00Z");
+    await createAutomationEvent(t, { loanId, type: "overdue_reminder", status: "sent" });
+    at("2026-12-02T08:00:00Z");
+    await createAutomationEvent(t, { loanId, type: "due_soon_reminder", status: "sent" });
+    await createAutomationEvent(t, { loanId, type: "overdue_reminder", status: "failed" });
+
+    // Recovered: a retry was scheduled and the notification then went out.
+    await logFailure(t, {
+      loanId,
+      idempotencyKey: "recovered",
+      attempt: 1,
+      reason: "http_error",
+      httpStatus: 503,
+      willRetry: true,
+    });
+    await createAutomationEvent(t, { loanId, idempotencyKey: "recovered", status: "sent" });
+    // Still waiting on its second attempt.
+    await logFailure(t, {
+      loanId,
+      idempotencyKey: "waiting",
+      attempt: 1,
+      reason: "network_error",
+      willRetry: true,
+    });
+
+    const health = await t.withIdentity(ADMIN).query(api.admin.getAutomationHealth, UTC);
+
+    expect(health).toMatchObject({
+      deliveredCount: 4,
+      queuedCount: 1,
+      failedCount: 2,
+      failedAttemptCount: 2,
+      remindersSentToday: 1,
+      remindersDueTomorrow: 1,
+      isTruncated: false,
+    });
+  });
+
+  it("lists the latest failures first with the tool name and no recipient data", async () => {
+    const t = convexTest(schema, modules);
+    const { requestedId: loanId } = await seedLoans(t);
+    at("2026-12-01T10:00:00Z");
+    await logFailure(t, {
+      loanId,
+      idempotencyKey: "first",
+      attempt: 1,
+      reason: "http_error",
+      httpStatus: 503,
+      willRetry: true,
+    });
+    at("2026-12-01T10:01:00Z");
+    const lastId = await logFailure(t, {
+      loanId,
+      idempotencyKey: "first",
+      attempt: 2,
+      reason: "network_error",
+      willRetry: false,
+    });
+
+    const { recentFailures } = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.getAutomationHealth, UTC);
+
+    expect(recentFailures).toHaveLength(2);
+    expect(recentFailures[0]).toEqual({
+      _id: lastId,
+      failedAt: new Date("2026-12-01T10:01:00Z").getTime(),
+      type: "request_notification",
+      attempt: 2,
+      reason: "network_error",
+      httpStatus: null,
+      willRetry: false,
+      toolName: "Family tent",
+    });
+    expect(recentFailures[1]).toMatchObject({ attempt: 1, httpStatus: 503 });
+  });
+
+  it(`shows at most ${AUTOMATION_FAILURE_LOG_LIMIT} failures in the log`, async () => {
+    const t = convexTest(schema, modules);
+    const { requestedId: loanId } = await seedLoans(t);
+    at("2026-12-01T10:00:00Z");
+    for (let attempt = 1; attempt <= AUTOMATION_FAILURE_LOG_LIMIT + 1; attempt++) {
+      await logFailure(t, {
+        loanId,
+        idempotencyKey: `key-${attempt}`,
+        attempt: 1,
+        reason: "http_error",
+        httpStatus: 500,
+        willRetry: false,
+      });
+    }
+
+    const health = await t.withIdentity(ADMIN).query(api.admin.getAutomationHealth, UTC);
+
+    expect(health.recentFailures).toHaveLength(AUTOMATION_FAILURE_LOG_LIMIT);
+    expect(health.failedAttemptCount).toBe(AUTOMATION_FAILURE_LOG_LIMIT + 1);
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(t.query(api.admin.getAutomationHealth, UTC)).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+
+  it("rejects a caller who is not an admin", async () => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(t.withIdentity(MEMBER).query(api.admin.getAutomationHealth, UTC)).rejects.toThrow(
+      /FORBIDDEN/,
+    );
+  });
+
+  it.each([
+    ["an invalid day", { today: "2026-13-40", timezoneOffsetMinutes: 0 }],
+    ["an impossible time zone", { today: TODAY, timezoneOffsetMinutes: 99_999 }],
+  ])("rejects %s", async (_, args) => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(t.withIdentity(ADMIN).query(api.admin.getAutomationHealth, args)).rejects.toThrow(
+      /INVALID_INPUT/,
+    );
+  });
+});
+
+describe("admin.listAutomationDetails", () => {
+  const TODAY = "2026-12-02";
+  const UTC = { today: TODAY, timezoneOffsetMinutes: 0 };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function seedLoan(t: TestBackend) {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+    const lenderId = await createUser(t, {
+      clerkId: ADMIN.subject,
+      name: "Ada Admin",
+      role: "admin",
+    });
+    const borrowerId = await createUser(t, {
+      clerkId: MEMBER.subject,
+      name: "Mia Member",
+      email: "mia@example.test",
+    });
+    const toolId = await createTool(t, { ownerId: lenderId, name: "Family tent" });
+    const loanId = await createLoan(t, {
+      toolId,
+      borrowerId,
+      lenderId,
+      status: "approved",
+      startDate: "2026-12-03",
+      endDate: "2026-12-10",
+    });
+    return { loanId, lenderId, borrowerId };
+  }
+
+  function details(t: TestBackend, args: FunctionArgs<typeof api.admin.listAutomationDetails>) {
+    return t.withIdentity(ADMIN).query(api.admin.listAutomationDetails, args);
+  }
+
+  it("describes a delivered notification: message trigger, recipient and loan", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+    const eventId = await createAutomationEvent(t, {
+      loanId,
+      idempotencyKey: `request_notification:${loanId}:approved`,
+    });
+
+    const { items, isTruncated } = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listAutomationDetails, { ...UTC, kind: "delivered" });
+
+    expect(isTruncated).toBe(false);
+    expect(items).toEqual([
+      {
+        id: eventId,
+        loanId,
+        type: "request_notification",
+        outcome: "sent",
+        at: (await t.run((ctx) => ctx.db.get("automationEvents", eventId)))?._creationTime,
+        notifiedStatus: "approved",
+        recipientRole: "borrower",
+        recipientName: "Mia Member",
+        toolName: "Family tent",
+        startDate: "2026-12-03",
+        endDate: "2026-12-10",
+        failure: null,
+      },
+    ]);
+  });
+
+  it("sends a new request notice to the lender", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+    await createAutomationEvent(t, {
+      loanId,
+      status: "failed",
+      idempotencyKey: `request_notification:${loanId}:requested`,
+    });
+
+    const [item] = (await details(t, { ...UTC, kind: "failed" })).items;
+
+    expect(item).toMatchObject({ recipientRole: "lender", recipientName: "Ada Admin" });
+  });
+
+  it("lists queued notifications with their last failed attempt", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+    const idempotencyKey = `request_notification:${loanId}:approved`;
+    await t.run((ctx) =>
+      ctx.db.insert("automationFailures", {
+        loanId,
+        type: "request_notification",
+        idempotencyKey,
+        attempt: 1,
+        reason: "http_error",
+        httpStatus: 503,
+        willRetry: true,
+      }),
+    );
+
+    const queued = await details(t, { ...UTC, kind: "queued" });
+    const attempts = await details(t, { ...UTC, kind: "failed_attempts" });
+
+    expect(queued.items).toMatchObject([
+      {
+        outcome: "queued",
+        notifiedStatus: "approved",
+        failure: { attempt: 1, reason: "http_error", httpStatus: 503, willRetry: true },
+      },
+    ]);
+    expect(attempts.items).toMatchObject([{ outcome: "failed" }]);
+  });
+
+  it("lists reminders sent today to the borrower", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+    await createAutomationEvent(t, { loanId, type: "overdue_reminder" });
+    vi.setSystemTime(new Date("2026-12-02T08:00:00Z"));
+    await createAutomationEvent(t, { loanId, type: "due_soon_reminder" });
+
+    const { items } = await details(t, { ...UTC, kind: "reminders_today" });
+
+    expect(items).toMatchObject([
+      {
+        type: "due_soon_reminder",
+        notifiedStatus: null,
+        recipientRole: "borrower",
+        recipientName: "Mia Member",
+      },
+    ]);
+  });
+
+  it("lists reminders due tomorrow without contact details", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+
+    const { items } = await details(t, { ...UTC, kind: "reminders_tomorrow" });
+
+    expect(items).toEqual([
+      {
+        id: `loan_started_reminder:${loanId}:2026-12-03`,
+        loanId,
+        type: "loan_started_reminder",
+        outcome: "scheduled",
+        at: null,
+        notifiedStatus: null,
+        recipientRole: "borrower",
+        recipientName: "Mia Member",
+        toolName: "Family tent",
+        startDate: "2026-12-03",
+        endDate: "2026-12-10",
+        failure: null,
+      },
+    ]);
+    expect(JSON.stringify(items)).not.toContain("@example.test");
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(
+      t.query(api.admin.listAutomationDetails, { ...UTC, kind: "delivered" }),
+    ).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+
+  it("rejects a caller who is not an admin", async () => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(
+      t.withIdentity(MEMBER).query(api.admin.listAutomationDetails, { ...UTC, kind: "delivered" }),
+    ).rejects.toThrow(/FORBIDDEN/);
+  });
+
+  it("rejects an invalid day", async () => {
+    const t = convexTest(schema, modules);
+    await seedAdminAndMember(t);
+
+    await expect(
+      t.withIdentity(ADMIN).query(api.admin.listAutomationDetails, {
+        today: "2026-13-40",
+        timezoneOffsetMinutes: 0,
+        kind: "delivered",
+      }),
+    ).rejects.toThrow(/INVALID_INPUT/);
+  });
+});
+
+describe("admin.listLoanAutomation", () => {
+  async function seedLoan(t: TestBackend) {
+    const { adminId, memberId } = await seedAdminAndMember(t);
+    const toolId = await createTool(t, { ownerId: memberId, name: "Family tent" });
+    const parties = {
+      toolId,
+      borrowerId: adminId,
+      lenderId: memberId,
+      status: "approved" as const,
+    };
+    return { loanId: await createLoan(t, parties), otherLoanId: await createLoan(t, parties) };
+  }
+
+  it("lists every event of the loan, newest first, described for the admin", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId, otherLoanId } = await seedLoan(t);
+    await createAutomationEvent(t, {
+      loanId,
+      idempotencyKey: `request_notification:${loanId}:requested`,
+    });
+    await createAutomationEvent(t, { loanId, type: "overdue_reminder", status: "failed" });
+    await createAutomationEvent(t, { loanId: otherLoanId });
+
+    const { items, isTruncated } = await t
+      .withIdentity(ADMIN)
+      .query(api.admin.listLoanAutomation, { loanId });
+
+    expect(isTruncated).toBe(false);
+    expect(items).toMatchObject([
+      { type: "overdue_reminder", outcome: "failed", recipientRole: "borrower" },
+      {
+        type: "request_notification",
+        outcome: "sent",
+        notifiedStatus: "requested",
+        recipientRole: "lender",
+        recipientName: "Mia Member",
+        toolName: "Family tent",
+      },
+    ]);
+  });
+
+  it(`returns at most ${LOAN_AUTOMATION_LIMIT} events and says so`, async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+    for (let index = 0; index <= LOAN_AUTOMATION_LIMIT; index++) {
+      await createAutomationEvent(t, { loanId });
+    }
+
+    const result = await t.withIdentity(ADMIN).query(api.admin.listLoanAutomation, { loanId });
+
+    expect(result.items).toHaveLength(LOAN_AUTOMATION_LIMIT);
+    expect(result.isTruncated).toBe(true);
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+
+    await expect(t.query(api.admin.listLoanAutomation, { loanId })).rejects.toThrow(
+      /UNAUTHENTICATED/,
+    );
+  });
+
+  it("rejects a caller who is not an admin", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+
+    await expect(
+      t.withIdentity(MEMBER).query(api.admin.listLoanAutomation, { loanId }),
     ).rejects.toThrow(/FORBIDDEN/);
   });
 });

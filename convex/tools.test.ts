@@ -7,22 +7,51 @@ import {
   CATALOG_TOOLS_LIMIT,
   PUBLIC_TOOLS_LIMIT,
   TOOL_DESCRIPTION_MAX_LENGTH,
+  TOOL_IMAGE_MAX_BYTES,
+  TOOL_IMAGES_MAX,
   TOOL_NAME_MAX_LENGTH,
 } from "./lib/constants";
 import schema from "./schema";
-import { createLoan, createTool, createUser } from "./test.factories";
+import { createLoan, createTool, createUser, storeImage } from "./test.factories";
 
 const modules = import.meta.glob("./**/*.ts");
 
+async function imageUrl(t: ReturnType<typeof convexTest>, storageId: Id<"_storage">) {
+  return t.run((ctx) => ctx.storage.getUrl(storageId));
+}
+
+async function fileExists(t: ReturnType<typeof convexTest>, storageId: Id<"_storage">) {
+  return (await t.run((ctx) => ctx.db.system.get("_storage", storageId))) !== null;
+}
+
 describe("tools.listPublic", () => {
-  it("returns only name and category, without owner data", async () => {
+  it("returns only name, category and cover photo, without owner or storage ids", async () => {
     const t = convexTest(schema, modules);
     const ownerId = await createUser(t);
-    await createTool(t, { ownerId, name: "Cordless drill", category: "power_tools" });
+    const cover = await storeImage(t, { content: "cover" });
+    const second = await storeImage(t, { content: "second" });
+    await createTool(t, {
+      ownerId,
+      name: "Cordless drill",
+      category: "power_tools",
+      imageIds: [cover, second],
+    });
 
     const tools = await t.query(api.tools.listPublic, {});
 
-    expect(tools).toEqual([{ name: "Cordless drill", category: "power_tools" }]);
+    expect(tools).toEqual([
+      { name: "Cordless drill", category: "power_tools", imageUrl: await imageUrl(t, cover) },
+    ]);
+  });
+
+  it("returns a null cover for a tool without photos", async () => {
+    const t = convexTest(schema, modules);
+    const ownerId = await createUser(t);
+    await createTool(t, { ownerId, imageIds: [] });
+
+    const [tool] = await t.query(api.tools.listPublic, {});
+
+    expect(tool.imageUrl).toBeNull();
   });
 
   it("is available to signed-out visitors", async () => {
@@ -73,12 +102,14 @@ describe("tools.listCatalog", () => {
   it("returns catalog fields and availability, without owner data", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedOwnerAndBorrower(t);
+    const cover = await storeImage(t, { content: "cover" });
     const toolId = await createTool(t, {
       ownerId,
       name: "Cordless drill",
       category: "power_tools",
       condition: "good",
       description: "18V, two batteries.",
+      imageIds: [cover, await storeImage(t, { content: "side" })],
     });
 
     const tools = await t.withIdentity(BORROWER).query(api.tools.listCatalog, TODAY);
@@ -90,8 +121,8 @@ describe("tools.listCatalog", () => {
         category: "power_tools",
         condition: "good",
         description: "18V, two batteries.",
+        imageUrl: await imageUrl(t, cover),
         isAvailable: true,
-        isOwnTool: false,
         isOwnerTrusted: false,
       },
     ]);
@@ -197,14 +228,30 @@ describe("tools.listCatalog", () => {
     expect(tools[0]?.isAvailable).toBe(true);
   });
 
-  it("flags the caller's own listings", async () => {
+  it("leaves out the caller's own listings", async () => {
     const t = convexTest(schema, modules);
-    const { ownerId } = await seedOwnerAndBorrower(t);
-    await createTool(t, { ownerId });
+    const { ownerId, borrowerId } = await seedOwnerAndBorrower(t);
+    await createTool(t, { ownerId, name: "Owner drill" });
+    await createTool(t, { ownerId: borrowerId, name: "Borrower ladder" });
 
     const tools = await t.withIdentity(OWNER).query(api.tools.listCatalog, TODAY);
 
-    expect(tools[0]?.isOwnTool).toBe(true);
+    expect(tools.map((tool) => tool.name)).toEqual(["Borrower ladder"]);
+  });
+
+  it("still fills the limit with other members' tools when the caller lists many", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, borrowerId } = await seedOwnerAndBorrower(t);
+    for (let index = 0; index < CATALOG_TOOLS_LIMIT; index++) {
+      await createTool(t, { ownerId: borrowerId, name: `Borrower tool ${index}` });
+    }
+    for (let index = 0; index < CATALOG_TOOLS_LIMIT; index++) {
+      await createTool(t, { ownerId, name: `Owner tool ${index}` });
+    }
+
+    const tools = await t.withIdentity(OWNER).query(api.tools.listCatalog, TODAY);
+
+    expect(tools).toHaveLength(CATALOG_TOOLS_LIMIT);
   });
 
   it(`returns at most ${CATALOG_TOOLS_LIMIT} tools`, async () => {
@@ -239,6 +286,14 @@ async function getTool(t: ReturnType<typeof convexTest>, toolId: Id<"tools">) {
   return t.run((ctx) => ctx.db.get("tools", toolId));
 }
 
+async function storeImages(t: ReturnType<typeof convexTest>, count: number) {
+  const imageIds: Id<"_storage">[] = [];
+  for (let index = 0; index < count; index++) {
+    imageIds.push(await storeImage(t, { content: `photo ${index}` }));
+  }
+  return imageIds;
+}
+
 describe("tools.listMyListings", () => {
   it("returns only the caller's active listings, newest first", async () => {
     const t = convexTest(schema, modules);
@@ -246,12 +301,15 @@ describe("tools.listMyListings", () => {
     await createTool(t, { ownerId, name: "Ladder" });
     await createTool(t, { ownerId, name: "Removed rake", isActive: false });
     await createTool(t, { ownerId: strangerId, name: "Stranger's saw" });
+    const front = await storeImage(t, { content: "front" });
+    const inside = await storeImage(t, { content: "inside" });
     const tentId = await createTool(t, {
       ownerId,
       name: "Tent",
       category: "camping",
       condition: "fair",
       description: "Sleeps four.",
+      imageIds: [front, inside],
     });
 
     const listings = await t.withIdentity(OWNER).query(api.tools.listMyListings, {});
@@ -263,6 +321,10 @@ describe("tools.listMyListings", () => {
       category: "camping",
       condition: "fair",
       description: "Sleeps four.",
+      images: [
+        { storageId: front, url: await imageUrl(t, front) },
+        { storageId: inside, url: await imageUrl(t, inside) },
+      ],
       isOwnerTrusted: false,
     });
   });
@@ -285,28 +347,65 @@ describe("tools.listMyListings", () => {
   });
 });
 
-describe("tools.createTool", () => {
-  it("creates an active listing owned by the caller, with trimmed text", async () => {
+describe("tools.generateImageUploadUrl", () => {
+  it("returns an upload URL to a signed-in member", async () => {
     const t = convexTest(schema, modules);
-    const { ownerId } = await seedOwnerAndStranger(t);
+    await seedOwnerAndStranger(t);
 
-    const toolId = await t.withIdentity(OWNER).mutation(api.tools.createTool, {
-      ...DRILL_INPUT,
-      name: "  Cordless drill  ",
-      description: " 18V with two batteries. ",
-    });
+    const url = await t.withIdentity(OWNER).mutation(api.tools.generateImageUploadUrl, {});
 
-    expect(await getTool(t, toolId)).toMatchObject({
-      ...DRILL_INPUT,
-      ownerId,
-      isActive: true,
-    });
+    expect(url).toMatch(/^https:\/\//);
   });
 
   it("rejects an unauthenticated caller", async () => {
     const t = convexTest(schema, modules);
 
-    await expect(t.mutation(api.tools.createTool, DRILL_INPUT)).rejects.toThrow(/UNAUTHENTICATED/);
+    await expect(t.mutation(api.tools.generateImageUploadUrl, {})).rejects.toThrow(
+      /UNAUTHENTICATED/,
+    );
+  });
+});
+
+describe("tools.createTool", () => {
+  it("creates an active listing owned by the caller, with trimmed text", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const imageIds = [await storeImage(t)];
+
+    const toolId = await t.withIdentity(OWNER).mutation(api.tools.createTool, {
+      ...DRILL_INPUT,
+      name: "  Cordless drill  ",
+      description: " 18V with two batteries. ",
+      imageIds,
+    });
+
+    expect(await getTool(t, toolId)).toMatchObject({
+      ...DRILL_INPUT,
+      imageIds,
+      ownerId,
+      isActive: true,
+    });
+  });
+
+  it(`keeps up to ${TOOL_IMAGES_MAX} photos in the order they were sent`, async () => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+    const imageIds = await storeImages(t, TOOL_IMAGES_MAX);
+
+    const toolId = await t
+      .withIdentity(OWNER)
+      .mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds });
+
+    expect((await getTool(t, toolId))?.imageIds).toEqual(imageIds);
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+    const imageIds = [await storeImage(t)];
+
+    await expect(t.mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds })).rejects.toThrow(
+      /UNAUTHENTICATED/,
+    );
   });
 
   it.each([
@@ -317,10 +416,69 @@ describe("tools.createTool", () => {
   ])("rejects %s", async (_case, override) => {
     const t = convexTest(schema, modules);
     await seedOwnerAndStranger(t);
+    const imageIds = [await storeImage(t)];
 
     await expect(
-      t.withIdentity(OWNER).mutation(api.tools.createTool, { ...DRILL_INPUT, ...override }),
+      t
+        .withIdentity(OWNER)
+        .mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds, ...override }),
     ).rejects.toThrow(/INVALID_INPUT/);
+  });
+
+  it("rejects a listing without photos", async () => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds: [] }),
+    ).rejects.toThrow(/INVALID_IMAGE/);
+  });
+
+  it(`rejects more than ${TOOL_IMAGES_MAX} photos`, async () => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+    const imageIds = await storeImages(t, TOOL_IMAGES_MAX + 1);
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds }),
+    ).rejects.toThrow(/INVALID_IMAGE/);
+  });
+
+  it("rejects the same photo sent twice", async () => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+    const imageId = await storeImage(t);
+
+    await expect(
+      t
+        .withIdentity(OWNER)
+        .mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds: [imageId, imageId] }),
+    ).rejects.toThrow(/INVALID_IMAGE/);
+  });
+
+  it("rejects a photo that is no longer stored", async () => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+    const imageId = await storeImage(t);
+    await t.run((ctx) => ctx.storage.delete(imageId));
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds: [imageId] }),
+    ).rejects.toThrow(/INVALID_IMAGE/);
+  });
+
+  it.each([
+    ["a file that is not an image", { type: "text/plain" }],
+    ["an unsupported image type", { type: "image/gif" }],
+    ["a photo over the size limit", { size: TOOL_IMAGE_MAX_BYTES + 1 }],
+  ])("rejects %s", async (_case, file) => {
+    const t = convexTest(schema, modules);
+    await seedOwnerAndStranger(t);
+    const imageIds = [await storeImage(t, file)];
+
+    await expect(
+      t.withIdentity(OWNER).mutation(api.tools.createTool, { ...DRILL_INPUT, imageIds }),
+    ).rejects.toThrow(/INVALID_IMAGE/);
   });
 });
 
@@ -328,51 +486,92 @@ describe("tools.updateTool", () => {
   it("lets the owner change every editable field", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedOwnerAndStranger(t);
-    const toolId = await createTool(t, { ownerId });
+    const imageIds = [await storeImage(t)];
+    const toolId = await createTool(t, { ownerId, imageIds });
 
-    await t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT });
+    await t
+      .withIdentity(OWNER)
+      .mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds });
 
     expect(await getTool(t, toolId)).toMatchObject({ ...DRILL_INPUT, ownerId, isActive: true });
+  });
+
+  it("replaces the photos and deletes only the files that were dropped", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const [kept, dropped, added] = await storeImages(t, 3);
+    const toolId = await createTool(t, { ownerId, imageIds: [kept, dropped] });
+
+    await t
+      .withIdentity(OWNER)
+      .mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds: [added, kept] });
+
+    expect((await getTool(t, toolId))?.imageIds).toEqual([added, kept]);
+    expect(await fileExists(t, kept)).toBe(true);
+    expect(await fileExists(t, added)).toBe(true);
+    expect(await fileExists(t, dropped)).toBe(false);
+  });
+
+  it("rejects removing every photo and keeps the existing ones", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId } = await seedOwnerAndStranger(t);
+    const imageIds = [await storeImage(t)];
+    const toolId = await createTool(t, { ownerId, imageIds });
+
+    await expect(
+      t
+        .withIdentity(OWNER)
+        .mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds: [] }),
+    ).rejects.toThrow(/INVALID_IMAGE/);
+    expect((await getTool(t, toolId))?.imageIds).toEqual(imageIds);
+    expect(await fileExists(t, imageIds[0])).toBe(true);
   });
 
   it("rejects an unauthenticated caller", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedOwnerAndStranger(t);
-    const toolId = await createTool(t, { ownerId });
+    const imageIds = [await storeImage(t)];
+    const toolId = await createTool(t, { ownerId, imageIds });
 
-    await expect(t.mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT })).rejects.toThrow(
-      /UNAUTHENTICATED/,
-    );
+    await expect(
+      t.mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds }),
+    ).rejects.toThrow(/UNAUTHENTICATED/);
   });
 
   it("rejects a caller who does not own the tool", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedOwnerAndStranger(t);
-    const toolId = await createTool(t, { ownerId, name: "Ladder" });
+    const imageIds = [await storeImage(t)];
+    const toolId = await createTool(t, { ownerId, name: "Ladder", imageIds });
 
     await expect(
-      t.withIdentity(STRANGER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT }),
+      t.withIdentity(STRANGER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds }),
     ).rejects.toThrow(/FORBIDDEN/);
     expect((await getTool(t, toolId))?.name).toBe("Ladder");
+    expect(await fileExists(t, imageIds[0])).toBe(true);
   });
 
   it("reports a removed listing as missing", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedOwnerAndStranger(t);
-    const toolId = await createTool(t, { ownerId, isActive: false });
+    const imageIds = [await storeImage(t)];
+    const toolId = await createTool(t, { ownerId, isActive: false, imageIds });
 
     await expect(
-      t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT }),
+      t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds }),
     ).rejects.toThrow(/NOT_FOUND/);
   });
 
   it("rejects invalid text", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedOwnerAndStranger(t);
-    const toolId = await createTool(t, { ownerId });
+    const imageIds = [await storeImage(t)];
+    const toolId = await createTool(t, { ownerId, imageIds });
 
     await expect(
-      t.withIdentity(OWNER).mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, name: "" }),
+      t
+        .withIdentity(OWNER)
+        .mutation(api.tools.updateTool, { toolId, ...DRILL_INPUT, imageIds, name: "" }),
     ).rejects.toThrow(/INVALID_INPUT/);
   });
 });

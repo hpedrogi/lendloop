@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { TOOL_DESCRIPTION_MAX_LENGTH, TOOL_NAME_MAX_LENGTH, type ErrorCode } from "./constants";
+import { notifyLoanStatusChange } from "./notifications";
 import { assertLoanTransition } from "./transitions";
 
 type ToolText = { name: string; description: string };
@@ -24,10 +25,11 @@ export function normalizeToolText({ name, description }: ToolText): ToolText {
 // Soft delete shared by owners and admins, so moderation follows the same
 // rules: loans keep pointing at the tool, so history stays readable. A tool
 // someone is still holding cannot disappear from under that loan; pending
-// requests can never be approved anymore, so they are cancelled. Callers check
+// requests can never be approved anymore, so they are cancelled and their
+// borrowers notified. Callers check
 // who may remove the tool and that it is still active.
 export async function deactivateTool(
-  ctx: Pick<MutationCtx, "db">,
+  ctx: Pick<MutationCtx, "db" | "scheduler">,
   toolId: Id<"tools">,
 ): Promise<void> {
   const approvedLoan = await ctx.db
@@ -50,6 +52,7 @@ export async function deactivateTool(
   for (const loan of pendingLoans) {
     assertLoanTransition(loan.status, "cancelled");
     await ctx.db.patch("loans", loan._id, { status: "cancelled" });
+    await notifyLoanStatusChange(ctx, loan, "cancelled");
   }
 
   await ctx.db.patch("tools", toolId, { isActive: false });

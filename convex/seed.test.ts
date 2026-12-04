@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { internal } from "./_generated/api";
 import { LOAN_STATUSES } from "./lib/constants";
+import { addDays, toIsoDate } from "./lib/dates";
 import schema from "./schema";
 import { createLoan, createTool, createUser } from "./test.factories";
 
@@ -81,6 +82,21 @@ describe("seed.seedDemoData", () => {
       ]),
     );
     expect(approved.filter((loan) => loan.endDate < TODAY)).toHaveLength(1);
+  });
+
+  it("dates the approval of every loan that was approved, the day before it starts", async () => {
+    const t = convexTest(schema, modules);
+
+    await t.mutation(internal.seed.seedDemoData, {});
+
+    const loans = await t.run((ctx) => ctx.db.query("loans").collect());
+    for (const loan of loans) {
+      if (loan.status === "approved" || loan.status === "returned") {
+        expect(toIsoDate(loan.approvedAt ?? 0)).toBe(addDays(loan.startDate, -1));
+      } else {
+        expect(loan.approvedAt).toBeUndefined();
+      }
+    }
   });
 
   it("does nothing when the demo data already exists", async () => {

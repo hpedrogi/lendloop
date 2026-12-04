@@ -11,14 +11,23 @@ import {
   type ErrorCode,
 } from "./lib/constants";
 import { isValidDateRange } from "./lib/dates";
+import { deleteDroppedImages, getCoverUrl, validateToolImages } from "./lib/images";
 import { deactivateTool, normalizeToolText } from "./lib/listings";
 import { toolCategoryValidator, toolConditionValidator } from "./lib/validators";
 
 // Public by design: the explicit projection guarantees signed-out visitors
-// never receive owner ids, descriptions or any other field.
+// never receive owner ids, descriptions or any other field. The cover photo
+// is listing content, not owner data, and goes out as a URL only: storage ids
+// stay with the owner.
 export const listPublic = query({
   args: {},
-  returns: v.array(v.object({ name: v.string(), category: toolCategoryValidator })),
+  returns: v.array(
+    v.object({
+      name: v.string(),
+      category: toolCategoryValidator,
+      imageUrl: v.union(v.string(), v.null()),
+    }),
+  ),
   handler: async (ctx) => {
     const tools = await ctx.db
       .query("tools")
@@ -26,14 +35,21 @@ export const listPublic = query({
       .order("desc")
       .take(PUBLIC_TOOLS_LIMIT);
 
-    return tools.map(({ name, category }) => ({ name, category }));
+    return Promise.all(
+      tools.map(async (tool) => ({
+        name: tool.name,
+        category: tool.category,
+        imageUrl: await getCoverUrl(ctx, tool),
+      })),
+    );
   },
 });
 
 // Signed-in catalog. The date range comes from the client because a query
 // cannot read the clock; it only drives the availability flag, never access.
 // Owner identity stays out of the projection: borrowers see whose tool it is
-// only once a loan exists. The Trusted Lender flag is the one exception, as it
+// only once a loan exists. The caller's own listings are left out because they
+// cannot be borrowed and already live under "My listings". The Trusted Lender flag is the one exception, as it
 // is a public reputation badge rather than personal data.
 export const listCatalog = query({
   args: { from: v.string(), to: v.string() },
@@ -44,8 +60,8 @@ export const listCatalog = query({
       category: toolCategoryValidator,
       condition: toolConditionValidator,
       description: v.string(),
+      imageUrl: v.union(v.string(), v.null()),
       isAvailable: v.boolean(),
-      isOwnTool: v.boolean(),
       isOwnerTrusted: v.boolean(),
     }),
   ),
@@ -55,11 +71,17 @@ export const listCatalog = query({
       throw new ConvexError({ code: "INVALID_INPUT" satisfies ErrorCode });
     }
 
-    const tools = await ctx.db
+    // Skipping own tools while streaming (instead of filtering after take)
+    // keeps the limit filled with tools the caller can actually borrow.
+    const tools: Doc<"tools">[] = [];
+    for await (const tool of ctx.db
       .query("tools")
       .withIndex("by_isActive", (q) => q.eq("isActive", true))
-      .order("desc")
-      .take(CATALOG_TOOLS_LIMIT);
+      .order("desc")) {
+      if (tool.ownerId === user._id) continue;
+      tools.push(tool);
+      if (tools.length === CATALOG_TOOLS_LIMIT) break;
+    }
 
     const isOwnerTrusted = await loadTrustedLenderFlags(
       ctx,
@@ -73,11 +95,11 @@ export const listCatalog = query({
         category: tool.category,
         condition: tool.condition,
         description: tool.description,
+        imageUrl: await getCoverUrl(ctx, tool),
         isAvailable: !(await hasApprovedLoanOverlapping(ctx, tool._id, {
           startDate: from,
           endDate: to,
         })),
-        isOwnTool: tool.ownerId === user._id,
         isOwnerTrusted: isOwnerTrusted.get(tool.ownerId) ?? false,
       })),
     );
@@ -108,9 +130,20 @@ async function requireOwnActiveTool(
   return tool;
 }
 
+// The owner gets every photo with its storage id, which the edit form sends
+// back to keep, reorder or drop photos.
 export const listMyListings = query({
   args: {},
-  returns: v.array(v.object({ _id: v.id("tools"), ...toolFields, isOwnerTrusted: v.boolean() })),
+  returns: v.array(
+    v.object({
+      _id: v.id("tools"),
+      ...toolFields,
+      images: v.array(
+        v.object({ storageId: v.id("_storage"), url: v.union(v.string(), v.null()) }),
+      ),
+      isOwnerTrusted: v.boolean(),
+    }),
+  ),
   handler: async (ctx) => {
     const owner = await requireUser(ctx);
 
@@ -120,25 +153,48 @@ export const listMyListings = query({
       .order("desc")
       .take(MY_LISTINGS_LIMIT);
 
-    return tools.map(({ _id, name, category, condition, description }) => ({
-      _id,
-      name,
-      category,
-      condition,
-      description,
-      isOwnerTrusted: owner.isTrustedLender,
-    }));
+    return Promise.all(
+      tools.map(async ({ _id, name, category, condition, description, imageIds }) => ({
+        _id,
+        name,
+        category,
+        condition,
+        description,
+        images: await Promise.all(
+          imageIds.map(async (storageId) => ({
+            storageId,
+            url: await ctx.storage.getUrl(storageId),
+          })),
+        ),
+        isOwnerTrusted: owner.isTrustedLender,
+      })),
+    );
   },
 });
+
+// Photos go straight from the browser to Convex storage; the listing then
+// references them by id. Any member may upload, since a new listing has no
+// tool to check ownership against yet.
+export const generateImageUploadUrl = mutation({
+  args: {},
+  returns: v.string(),
+  handler: async (ctx) => {
+    await requireUser(ctx);
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+const imageIdsField = { imageIds: v.array(v.id("_storage")) };
 
 // The owner is always the caller: an ownerId argument would let anyone list
 // tools in someone else's name.
 export const createTool = mutation({
-  args: toolFields,
+  args: { ...toolFields, ...imageIdsField },
   returns: v.id("tools"),
-  handler: async (ctx, { category, condition, ...text }) => {
+  handler: async (ctx, { category, condition, imageIds, ...text }) => {
     const owner = await requireUser(ctx);
     const { name, description } = normalizeToolText(text);
+    await validateToolImages(ctx, imageIds);
 
     return await ctx.db.insert("tools", {
       ownerId: owner._id,
@@ -146,20 +202,23 @@ export const createTool = mutation({
       category,
       condition,
       description,
+      imageIds,
       isActive: true,
     });
   },
 });
 
 export const updateTool = mutation({
-  args: { toolId: v.id("tools"), ...toolFields },
+  args: { toolId: v.id("tools"), ...toolFields, ...imageIdsField },
   returns: v.null(),
-  handler: async (ctx, { toolId, category, condition, ...text }) => {
+  handler: async (ctx, { toolId, category, condition, imageIds, ...text }) => {
     const owner = await requireUser(ctx);
-    await requireOwnActiveTool(ctx, owner, toolId);
+    const tool = await requireOwnActiveTool(ctx, owner, toolId);
     const { name, description } = normalizeToolText(text);
+    await validateToolImages(ctx, imageIds);
 
-    await ctx.db.patch("tools", toolId, { name, category, condition, description });
+    await deleteDroppedImages(ctx, tool.imageIds, imageIds);
+    await ctx.db.patch("tools", toolId, { name, category, condition, description, imageIds });
     return null;
   },
 });

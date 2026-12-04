@@ -21,6 +21,24 @@ export async function createUser(
   );
 }
 
+// Stores a stand-in photo. Distinct content keeps URLs distinct, since the
+// test backend derives them from the file hash.
+export async function storeImage(
+  t: TestBackend,
+  {
+    type = "image/jpeg",
+    size,
+    content = crypto.randomUUID(),
+  }: {
+    type?: string;
+    size?: number;
+    content?: string;
+  } = {},
+): Promise<Id<"_storage">> {
+  const body = size === undefined ? content : new Uint8Array(size);
+  return t.run((ctx) => ctx.storage.store(new Blob([body], { type })));
+}
+
 export async function createTool(
   t: TestBackend,
   overrides: Partial<Omit<Doc<"tools">, "_id" | "_creationTime">> & {
@@ -33,6 +51,7 @@ export async function createTool(
       category: "other",
       condition: "good",
       description: "A tool used in tests.",
+      imageIds: [],
       isActive: true,
       ...overrides,
     }),
@@ -55,4 +74,31 @@ export async function createLoan(
       ...overrides,
     }),
   );
+}
+
+export async function createAutomationEvent(
+  t: TestBackend,
+  overrides: Partial<Omit<Doc<"automationEvents">, "_id" | "_creationTime">> & {
+    loanId: Id<"loans">;
+  },
+): Promise<Id<"automationEvents">> {
+  const type = overrides.type ?? "request_notification";
+  return t.run((ctx) =>
+    ctx.db.insert("automationEvents", {
+      type,
+      status: "sent",
+      idempotencyKey: `${type}:${overrides.loanId}:${crypto.randomUUID()}`,
+      ...overrides,
+    }),
+  );
+}
+
+export async function createNotification(
+  t: TestBackend,
+  overrides: Partial<Omit<Doc<"notifications">, "_id" | "_creationTime">> & {
+    recipientId: Id<"users">;
+    loanId: Id<"loans">;
+  },
+): Promise<Id<"notifications">> {
+  return t.run((ctx) => ctx.db.insert("notifications", { type: "request_received", ...overrides }));
 }

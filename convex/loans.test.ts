@@ -11,7 +11,13 @@ import {
   type LoanStatus,
 } from "./lib/constants";
 import schema from "./schema";
-import { createLoan, createTool, createUser } from "./test.factories";
+import {
+  createAutomationEvent,
+  createLoan,
+  createTool,
+  createUser,
+  storeImage,
+} from "./test.factories";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -211,39 +217,54 @@ describe("loans.listBookedRanges", () => {
 });
 
 describe("loans.listMyRequests", () => {
-  it("returns only the caller's loans, newest first, with the tool name and category", async () => {
+  it("returns only the caller's pending and approved loans, newest first", async () => {
     const t = convexTest(schema, modules);
     const { ownerId, borrowerId, toolId } = await seed(t, {
       name: "Cordless drill",
       category: "power_tools",
     });
     const otherBorrowerId = await createUser(t);
-    await createLoan(t, { toolId, borrowerId, lenderId: ownerId, status: "returned" });
+    const parties = { toolId, borrowerId, lenderId: ownerId };
+    const approvedId = await createLoan(t, { ...parties, status: "approved", approvedAt: 1234 });
+    // Finished or refused requests are not something the borrower acts on here.
+    await createLoan(t, { ...parties, status: "returned" });
+    await createLoan(t, { ...parties, status: "declined" });
+    await createLoan(t, { ...parties, status: "cancelled" });
     await createLoan(t, { toolId, borrowerId: otherBorrowerId, lenderId: ownerId });
-    const newestId = await createLoan(t, {
-      toolId,
-      borrowerId,
-      lenderId: ownerId,
-      status: "requested",
-      ...RANGE,
-    });
+    const newestId = await createLoan(t, { ...parties, status: "requested", ...RANGE });
 
     const newest = await t.run((ctx) => ctx.db.get("loans", newestId));
 
     const requests = await t.withIdentity(BORROWER).query(api.loans.listMyRequests, {});
 
-    expect(requests).toHaveLength(2);
+    expect(requests.map((request) => request._id)).toEqual([newestId, approvedId]);
     expect(requests[0]).toEqual({
       _id: newestId,
       requestedAt: newest?._creationTime,
+      approvedAt: null,
       startDate: RANGE.startDate,
       endDate: RANGE.endDate,
       status: "requested",
       toolName: "Cordless drill",
       toolCategory: "power_tools",
+      toolImageUrl: null,
       isLenderTrusted: false,
     });
-    expect(requests[1].status).toBe("returned");
+    expect(requests[1]).toMatchObject({ status: "approved", approvedAt: 1234 });
+  });
+
+  it("shows the cover photo of the requested tool", async () => {
+    const t = convexTest(schema, modules);
+    const cover = await storeImage(t, { content: "cover" });
+    const { ownerId, borrowerId, toolId } = await seed(t, {
+      imageIds: [cover, await storeImage(t, { content: "side" })],
+    });
+    await createLoan(t, { toolId, borrowerId, lenderId: ownerId, status: "requested" });
+    const coverUrl = await t.run((ctx) => ctx.storage.getUrl(cover));
+
+    const [request] = await t.withIdentity(BORROWER).query(api.loans.listMyRequests, {});
+
+    expect(request.toolImageUrl).toBe(coverUrl);
   });
 
   it("flags requests whose lender is a Trusted Lender", async () => {
@@ -267,12 +288,14 @@ describe("loans.listMyRequests", () => {
     expect(Object.keys(request).sort()).toEqual(
       [
         "_id",
+        "approvedAt",
         "endDate",
         "isLenderTrusted",
         "requestedAt",
         "startDate",
         "status",
         "toolCategory",
+        "toolImageUrl",
         "toolName",
       ].sort(),
     );
@@ -358,20 +381,65 @@ describe("loans.listIncomingRequests", () => {
       status: "requested",
       toolName: "Cordless drill",
       toolCategory: "power_tools",
+      toolImageUrl: null,
       borrowerName: "Ana Borrower",
-      isLenderTrusted: false,
+      isBorrowerTrusted: false,
+      activity: [],
     });
     expect(incoming[1].status).toBe("returned");
   });
 
-  it("flags requests on a Trusted Lender's tools", async () => {
+  it("shows the cover photo of the requested tool", async () => {
+    const t = convexTest(schema, modules);
+    const cover = await storeImage(t, { content: "cover" });
+    const { ownerId, borrowerId, toolId } = await seed(t, {
+      imageIds: [cover, await storeImage(t, { content: "side" })],
+    });
+    await createLoan(t, { toolId, borrowerId, lenderId: ownerId });
+
+    const [request] = await t.withIdentity(OWNER).query(api.loans.listIncomingRequests, {});
+
+    expect(request.toolImageUrl).toBe(await t.run((ctx) => ctx.storage.getUrl(cover)));
+  });
+
+  it("shows the lender the automation activity on each request", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+    await createAutomationEvent(t, {
+      loanId,
+      idempotencyKey: `request_notification:${loanId}:requested`,
+    });
+
+    const [request] = await t.withIdentity(OWNER).query(api.loans.listIncomingRequests, {});
+
+    expect(request.activity).toEqual([
+      {
+        type: "request_notification",
+        status: "sent",
+        notifiedStatus: "requested",
+        at: expect.any(Number),
+      },
+    ]);
+  });
+
+  it("flags requests made by a Trusted Lender", async () => {
+    const t = convexTest(schema, modules);
+    const { borrowerId } = await seedLoan(t);
+    await t.run((ctx) => ctx.db.patch("users", borrowerId, { isTrustedLender: true }));
+
+    const [request] = await t.withIdentity(OWNER).query(api.loans.listIncomingRequests, {});
+
+    expect(request.isBorrowerTrusted).toBe(true);
+  });
+
+  it("does not flag a request just because the lender is trusted", async () => {
     const t = convexTest(schema, modules);
     const { ownerId } = await seedLoan(t);
     await t.run((ctx) => ctx.db.patch("users", ownerId, { isTrustedLender: true }));
 
     const [request] = await t.withIdentity(OWNER).query(api.loans.listIncomingRequests, {});
 
-    expect(request.isLenderTrusted).toBe(true);
+    expect(request.isBorrowerTrusted).toBe(false);
   });
 
   it("never returns loans on other people's tools", async () => {
@@ -387,6 +455,153 @@ describe("loans.listIncomingRequests", () => {
     const t = convexTest(schema, modules);
 
     await expect(t.query(api.loans.listIncomingRequests, {})).rejects.toThrow(/UNAUTHENTICATED/);
+  });
+});
+
+describe("loans.listMyLentItems", () => {
+  const TODAY = "2026-12-11";
+
+  it("returns the caller's approved loans with the tool, borrower and dates", async () => {
+    const t = convexTest(schema, modules);
+    const { ownerId, borrowerId, toolId } = await seed(t, {
+      name: "Wheelbarrow",
+      category: "garden",
+    });
+    await t.run((ctx) => ctx.db.patch("users", borrowerId, { name: "Sam Borrower" }));
+    const loanId = await createLoan(t, { toolId, borrowerId, lenderId: ownerId, ...RANGE });
+
+    const items = await t.withIdentity(OWNER).query(api.loans.listMyLentItems, { today: TODAY });
+
+    expect(items).toHaveLength(1);
+    expect(Object.keys(items[0]).sort()).toEqual(
+      [
+        "_id",
+        "borrowerName",
+        "endDate",
+        "lifecycle",
+        "startDate",
+        "toolCategory",
+        "toolImageUrl",
+        "toolName",
+      ].sort(),
+    );
+    expect(items[0]).toMatchObject({
+      _id: loanId,
+      toolName: "Wheelbarrow",
+      toolImageUrl: null,
+      toolCategory: "garden",
+      borrowerName: "Sam Borrower",
+      ...RANGE,
+    });
+  });
+
+  it("shows the cover photo of each lent tool", async () => {
+    const t = convexTest(schema, modules);
+    const cover = await storeImage(t, { content: "cover" });
+    const { ownerId, borrowerId, toolId } = await seed(t, {
+      imageIds: [cover, await storeImage(t, { content: "side" })],
+    });
+    await createLoan(t, { toolId, borrowerId, lenderId: ownerId, ...RANGE });
+
+    const [item] = await t.withIdentity(OWNER).query(api.loans.listMyLentItems, { today: TODAY });
+
+    expect(item.toolImageUrl).toBe(await t.run((ctx) => ctx.storage.getUrl(cover)));
+  });
+
+  it("builds the lifecycle from the recorded automation events", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t, { status: "approved" });
+    await createAutomationEvent(t, {
+      loanId,
+      idempotencyKey: `request_notification:${loanId}:requested`,
+    });
+    await createAutomationEvent(t, {
+      loanId,
+      status: "failed",
+      idempotencyKey: `request_notification:${loanId}:approved`,
+    });
+    await createAutomationEvent(t, {
+      loanId,
+      type: "loan_started_reminder",
+      idempotencyKey: `loan_started_reminder:${loanId}:${RANGE.startDate}`,
+    });
+    await createAutomationEvent(t, {
+      loanId,
+      type: "due_soon_reminder",
+      idempotencyKey: `due_soon_reminder:${loanId}:2026-12-11`,
+    });
+
+    const [item] = await t
+      .withIdentity(OWNER)
+      .query(api.loans.listMyLentItems, { today: "2026-12-12" });
+
+    expect(item.lifecycle.map(({ step, status }) => ({ step, status }))).toEqual([
+      { step: "request_received", status: "sent" },
+      { step: "request_approved", status: "failed" },
+      { step: "loan_started", status: "sent" },
+      { step: "due_soon_reminder", status: "sent" },
+      { step: "overdue_reminder", status: "pending" },
+    ]);
+    expect(item.lifecycle[4].scheduledFor).toBe("2026-12-14");
+  });
+
+  it("shows the latest overdue reminder when several were sent", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t, { status: "approved" });
+    await createAutomationEvent(t, {
+      loanId,
+      type: "overdue_reminder",
+      idempotencyKey: `overdue_reminder:${loanId}:2026-12-14`,
+    });
+    await createAutomationEvent(t, {
+      loanId,
+      type: "overdue_reminder",
+      idempotencyKey: `overdue_reminder:${loanId}:2026-12-16`,
+    });
+
+    const [item] = await t
+      .withIdentity(OWNER)
+      .query(api.loans.listMyLentItems, { today: "2026-12-17" });
+
+    expect(item.lifecycle[4]).toMatchObject({ status: "sent", scheduledFor: "2026-12-18" });
+  });
+
+  it.each(["requested", "declined", "returned", "cancelled"] as const)(
+    "leaves out %s loans",
+    async (status) => {
+      const t = convexTest(schema, modules);
+      await seedLoan(t, { status });
+
+      const items = await t.withIdentity(OWNER).query(api.loans.listMyLentItems, { today: TODAY });
+
+      expect(items).toEqual([]);
+    },
+  );
+
+  it("never returns loans on other people's tools", async () => {
+    const t = convexTest(schema, modules);
+    await seedLoan(t, { status: "approved" });
+
+    const items = await t.withIdentity(BORROWER).query(api.loans.listMyLentItems, { today: TODAY });
+
+    expect(items).toEqual([]);
+  });
+
+  it("rejects a malformed date", async () => {
+    const t = convexTest(schema, modules);
+    await seedLoan(t, { status: "approved" });
+
+    await expect(
+      t.withIdentity(OWNER).query(api.loans.listMyLentItems, { today: "tomorrow" }),
+    ).rejects.toThrow(/INVALID_INPUT/);
+  });
+
+  it("rejects an unauthenticated caller", async () => {
+    const t = convexTest(schema, modules);
+
+    await expect(t.query(api.loans.listMyLentItems, { today: TODAY })).rejects.toThrow(
+      /UNAUTHENTICATED/,
+    );
   });
 });
 
@@ -528,6 +743,30 @@ describe("loans.approveLoan", () => {
     await t.withIdentity(OWNER).mutation(api.loans.approveLoan, { loanId });
 
     expect((await getLoan(t, loanId))?.status).toBe("approved");
+  });
+
+  it("records when the request was approved", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+
+    await t.withIdentity(OWNER).mutation(api.loans.approveLoan, { loanId });
+
+    // convex-test ticks the fake clock while running the mutation.
+    const approvedAt = (await getLoan(t, loanId))?.approvedAt ?? 0;
+    expect(approvedAt - Date.parse("2026-12-01T10:00:00Z")).toBeLessThan(1000);
+    expect(approvedAt).toBeGreaterThanOrEqual(Date.parse("2026-12-01T10:00:00Z"));
+    vi.useRealTimers();
+  });
+
+  it("leaves the approval time unset when the lender declines", async () => {
+    const t = convexTest(schema, modules);
+    const { loanId } = await seedLoan(t);
+
+    await t.withIdentity(OWNER).mutation(api.loans.declineLoan, { loanId });
+
+    expect((await getLoan(t, loanId))?.approvedAt).toBeUndefined();
   });
 
   it("rejects dates that overlap a loan approved in the meantime", async () => {
