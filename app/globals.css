@@ -85,6 +85,44 @@
   /* Elevation: hairlines first, ambient shadow only for floating surfaces. */
   --shadow-popover: 0 10px 25px -5px rgb(15 23 42 / 0.06), 0 8px 10px -6px rgb(15 23 42 / 0.04);
   --shadow-button-highlight: inset 0 1px 0 rgb(255 255 255 / 0.15);
+
+  /* Notification bell: the panel drops in from the bell, the badge pops when it appears. */
+  --animate-popover-in: popover-in 160ms ease-out both;
+  @keyframes popover-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  --animate-badge-pop: badge-pop 240ms ease-out both;
+  @keyframes badge-pop {
+    from {
+      transform: scale(0.4);
+    }
+    60% {
+      transform: scale(1.15);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+
+  /* Page switch in the signed-in area: a short rise-and-fade, used with motion-safe:. */
+  --animate-page-enter: page-enter 220ms ease-out both;
+  @keyframes page-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 }
 
 /* One focus treatment for every interactive element keeps keyboard focus visible and consistent. */
@@ -105,6 +143,14 @@
 }
 
 @layer base {
+  /* Always reserve the scrollbar's width: otherwise pages that grow taller than
+     the viewport once their data loads (tools, incoming, admin) gain a scrollbar
+     mid-transition, which narrows the viewport and visibly shifts the centered
+     container sideways. */
+  html {
+    scrollbar-gutter: stable;
+  }
+
   body {
     background-color: var(--color-canvas);
     color: var(--color-ink);
