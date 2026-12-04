@@ -29,6 +29,11 @@ services:
       N8N_PERSONALIZATION_ENABLED: "false"
       # Code nodes need Node's crypto module to verify and sign HMAC payloads.
       NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # The HMAC secrets and the Convex URL come from n8n/.env and are read
+      # with $env in Code nodes, so they never land in exported workflow JSON.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Sends Code node console.log to the container logs (the "logged mock").
+      CODE_ENABLE_STDOUT: "true"
       WEBHOOK_URL: http://localhost:5678/
     ports:
       - "127.0.0.1:5678:5678"

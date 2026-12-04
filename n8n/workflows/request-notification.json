@@ -1,0 +1,200 @@
+{
+  "id": "LLRequestNotify1",
+  "name": "LendLoop \u00b7 Request notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "2143dc68-128c-5af0-982a-9a1b2831f898",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "6f2097b4-2074-5545-a4f8-6b801d2808a7"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs before anything else: only requests signed by Convex with\n// N8N_WEBHOOK_SECRET over `${timestamp}.${rawBody}` and at most 5 minutes old\n// get through. Every failure looks the same to the caller (401).\nconst crypto = require('crypto');\nconst MAX_AGE_MS = 5 * 60 * 1000;\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-lendloop-timestamp'] ?? '');\nconst signature = String(headers['x-lendloop-signature'] ?? '');\nconst secret = $env.N8N_WEBHOOK_SECRET ?? '';\n\n// The webhook keeps the raw bytes (Raw Body option): re-serializing the parsed\n// JSON could differ from what Convex signed.\nconst rawBody = item.binary?.data\n  ? (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8')\n  : '';\n\nlet isValid = false;\nif (secret && rawBody && /^\\d{1,16}$/.test(timestamp) && /^[a-f0-9]{64}$/.test(signature)\n    && Math.abs(Date.now() - Number(timestamp)) <= MAX_AGE_MS) {\n  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest();\n  isValid = crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'));\n}\n\nif (!isValid) {\n  return [{ json: { isValid: false } }];\n}\nreturn [{ json: { isValid: true, notification: JSON.parse(rawBody) } }];\n"
+      },
+      "id": "fe212297-5f5a-5ae1-94a5-1dbbaabd4613",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "99a542b6-0667-5ffe-bd82-8d9233d1d5f8",
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a3aa67a0-760e-58a0-a7d0-f46b2a961429",
+      "name": "Is signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Unauthorized",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "d71692d1-cb7b-514f-b0cd-47b363fed086",
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the minimal payload into a message. The recipient's contact only\n// lives in this execution's data, like it would for a real email.\nconst n = $input.first().json.notification;\nconst dates = `${n.startDate} to ${n.endDate}`;\nconst messages = {\n  requested: {\n    subject: `New request to borrow your ${n.toolName}`,\n    text: `A neighbor asked to borrow your ${n.toolName} from ${dates}. Open Incoming requests in LendLoop to approve or decline.`,\n  },\n  approved: {\n    subject: `Your request for the ${n.toolName} was approved`,\n    text: `Good news: you can borrow the ${n.toolName} from ${dates}.`,\n  },\n  declined: {\n    subject: `Your request for the ${n.toolName} was declined`,\n    text: `The owner can't lend the ${n.toolName} from ${dates}. Other neighbors may have one.`,\n  },\n  returned: {\n    subject: `Thanks for returning the ${n.toolName}`,\n    text: `The owner confirmed the ${n.toolName} is back. Thanks for looking after it.`,\n  },\n  cancelled: {\n    subject: `Your request for the ${n.toolName} was cancelled`,\n    text: `The ${n.toolName} is no longer listed, so your request for ${dates} was cancelled.`,\n  },\n};\nconst message = messages[n.status];\nif (!message) {\n  throw new Error(`Unknown loan status: ${n.status}`);\n}\nreturn [{\n  json: {\n    loanId: n.loanId,\n    idempotencyKey: n.idempotencyKey,\n    status: n.status,\n    to: { name: n.recipient.name, email: n.recipient.email },\n    subject: message.subject,\n    text: `Hi ${n.recipient.name}, ${message.text}`,\n  },\n}];\n"
+      },
+      "id": "314f5921-53c9-57b4-ac20-8efe1565a5ae",
+      "name": "Build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock delivery: the full message stays in the execution data; the log line\n// carries ids only, never the recipient's contact. Swap this node for an\n// Email or Discord node to deliver for real.\nconst message = $input.first().json;\nconsole.log(JSON.stringify({\n  event: 'notification_sent',\n  channel: 'mock',\n  loanId: message.loanId,\n  status: message.status,\n}));\nreturn [{ json: { ...message, channel: 'mock', sentAt: new Date().toISOString() } }];\n"
+      },
+      "id": "95828103-2ce7-5770-9a27-fd218d7728d8",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true } }}",
+        "options": {}
+      },
+      "id": "42e9bc86-d45b-5d48-bb44-6c7cffd1b67a",
+      "name": "Accept (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1100,
+        -80
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Is signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build message": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Accept (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LLErrorHandler01"
+  },
+  "active": false,
+  "pinData": {}
+}

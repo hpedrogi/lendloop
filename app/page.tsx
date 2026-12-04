@@ -43,7 +43,7 @@ const STEPS = [
   },
   {
     title: "Automatic notifications",
-    body: "n8n tells the right person when a request changes and sends a daily reminder when a return is overdue.",
+    body: "n8n tells the right person when a request changes and reminds borrowers the day before a return is due and again while it is overdue.",
     chip: "n8n · signed webhooks",
     icon: <BellIcon />,
   },

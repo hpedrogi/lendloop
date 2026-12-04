@@ -1,0 +1,48 @@
+{
+  "id": "LLErrorHandler01",
+  "name": "LendLoop \u00b7 Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "5d4eed83-8a86-5e8b-b95a-1dae2fb83d81",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Failures are never silent: one structured line per failed execution in the\n// container logs (docker compose logs n8n). No payload data, only where it broke.\nconst { workflow, execution } = $input.first().json;\nconsole.log(JSON.stringify({\n  event: 'n8n_workflow_failed',\n  workflow: workflow?.name ?? null,\n  node: execution?.lastNodeExecuted ?? null,\n  message: execution?.error?.message ?? null,\n  executionId: execution?.id ?? null,\n}));\nreturn $input.all();\n"
+      },
+      "id": "101ca56b-f2b3-542d-88d9-fabf22273068",
+      "name": "Log failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

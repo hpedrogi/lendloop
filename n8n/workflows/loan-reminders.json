@@ -1,0 +1,272 @@
+{
+  "id": "LLOverdueRemind1",
+  "name": "LendLoop · Loan reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "238c182b-9c2e-5c59-9ace-9c10c40ae1da",
+      "name": "Every day at 09:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5c66b93c-04cf-5d9f-bdcc-1a766508e47d",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// A GET has no body, so the signature covers `${timestamp}.` alone.\nconst crypto = require('crypto');\nconst timestamp = String(Date.now());\nconst signature = crypto\n  .createHmac('sha256', $env.CONVEX_INBOUND_SECRET)\n  .update(`${timestamp}.`)\n  .digest('hex');\nreturn [{ json: { timestamp, signature } }];\n"
+      },
+      "id": "c8c1750d-375e-5364-9786-6f81475814d5",
+      "name": "Sign request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.CONVEX_SITE_URL }}/automation/reminders",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2e719aa4-92fb-52f2-ab90-5b42bb929db6",
+      "name": "Fetch due reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per due reminder (due soon or overdue); an empty list ends the run.\nreturn $input.first().json.reminders.map((reminder) => ({ json: reminder }));\n"
+      },
+      "id": "98401a96-440a-555b-816d-4edd13cc29b7",
+      "name": "One item per reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Mock reminder, one per item. Errors go to the error output so a single\n// failing reminder is written back as \"failed\" instead of stopping the batch.\nconst reminder = $json;\nconst name = reminder.borrower.name;\nconst messages = {\n  loan_started_reminder: {\n    subject: `Your loan of the ${reminder.toolName} has started`,\n    text: `Hi ${name}, your loan of the ${reminder.toolName} starts on ${reminder.startDate}. Please return it to its owner by ${reminder.endDate}.`,\n  },\n  due_soon_reminder: {\n    subject: `Reminder: the ${reminder.toolName} is due back soon`,\n    text: `Hi ${name}, the ${reminder.toolName} you borrowed is due back on ${reminder.endDate}. Please arrange the return with its owner.`,\n  },\n  overdue_reminder: {\n    subject: `Please return the ${reminder.toolName}`,\n    text: `Hi ${name}, the ${reminder.toolName} was due back on ${reminder.endDate} (${reminder.daysPastDue} day(s) ago). Please return it to its owner.`,\n  },\n};\nconst message = messages[reminder.type];\nif (!message) {\n  throw new Error(`Unknown reminder type: ${reminder.type}`);\n}\n// The log line carries ids only, never the borrower's contact.\nconsole.log(JSON.stringify({ event: 'reminder_sent', channel: 'mock', type: reminder.type, loanId: reminder.loanId }));\nreturn {\n  json: {\n    loanId: reminder.loanId,\n    type: reminder.type,\n    idempotencyKey: reminder.idempotencyKey,\n    status: 'sent',\n    message: { to: reminder.borrower, ...message },\n  },\n};\n"
+      },
+      "id": "77b8fa88-9002-5a7a-817e-e1b8b2604cfa",
+      "name": "Send reminder (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json }) => ({\n  json: { loanId: json.loanId, type: json.type, idempotencyKey: json.idempotencyKey, status: 'failed' },\n}));\n"
+      },
+      "id": "3c13ba94-d399-50e2-b3af-7eeb57f85322",
+      "name": "Mark as failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The exact string signed here is the body sent by the next node, so the\n// signature matches the bytes Convex receives.\nconst crypto = require('crypto');\nreturn $input.all().map(({ json }) => {\n  const body = JSON.stringify({\n    loanId: json.loanId,\n    type: json.type,\n    status: json.status,\n    idempotencyKey: json.idempotencyKey,\n  });\n  const timestamp = String(Date.now());\n  const signature = crypto\n    .createHmac('sha256', $env.CONVEX_INBOUND_SECRET)\n    .update(`${timestamp}.${body}`)\n    .digest('hex');\n  return { json: { loanId: json.loanId, body, timestamp, signature } };\n});\n"
+      },
+      "id": "c0b67b47-03a5-528b-b402-f57eb1f78eb4",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/automation/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "6573d078-d421-5d8c-a78b-0006ce3ad626",
+      "name": "Write reminder status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Every day at 09:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign request": {
+      "main": [
+        [
+          {
+            "node": "Fetch due reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch due reminders": {
+      "main": [
+        [
+          {
+            "node": "One item per reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per reminder": {
+      "main": [
+        [
+          {
+            "node": "Send reminder (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder (mock)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as failed": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Write reminder status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LLErrorHandler01"
+  },
+  "active": false,
+  "pinData": {}
+}
