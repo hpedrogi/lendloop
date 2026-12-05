@@ -79,7 +79,9 @@ export default defineSchema({
     reason: automationFailureReasonValidator,
     httpStatus: v.optional(v.number()),
     willRetry: v.boolean(),
-  }).index("by_idempotencyKey", ["idempotencyKey"]),
+  })
+    .index("by_idempotencyKey", ["idempotencyKey"])
+    .index("by_loanId", ["loanId"]),
 
   // In-app copy of each status change for the header bell. Kept apart from
   // automationEvents: those track n8n deliveries, these track what the user has seen.
@@ -91,5 +93,6 @@ export default defineSchema({
     readAt: v.optional(v.number()),
   })
     .index("by_recipientId", ["recipientId"])
-    .index("by_recipientId_and_readAt", ["recipientId", "readAt"]),
+    .index("by_recipientId_and_readAt", ["recipientId", "readAt"])
+    .index("by_loanId", ["loanId"]),
 });

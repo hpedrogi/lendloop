@@ -335,3 +335,10 @@ export const ERROR_CODES = [
   "INVALID_IMAGE",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
+
+// Playwright's test accounts. Clerk treats "+clerk_test" addresses as test
+// users (no real email is sent) and rejects the .test TLD, so they use
+// example.com, which is reserved too (RFC 2606) and skipped by n8n's
+// test-address guard. The E2E teardown deletes only accounts whose email ends
+// with this, so a wrong id can never remove a real member.
+export const E2E_EMAIL_SUFFIX = "+clerk_test@example.com";
