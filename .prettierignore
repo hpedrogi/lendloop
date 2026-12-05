@@ -1,6 +1,8 @@
 convex/_generated
 .next
 coverage
+playwright-report
+test-results
 package-lock.json
 n8n/workflows/*.json
 
