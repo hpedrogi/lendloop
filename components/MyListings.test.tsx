@@ -55,6 +55,23 @@ describe("MyListings", () => {
     expect(screen.getByText(/loading your listings/i)).toBeInTheDocument();
   });
 
+  // Until the member is synced the Convex client may not be authenticated yet,
+  // and the form's photo upload would fail as signed out.
+  it.each<UserSyncStatus>(["idle", "syncing", "error"])(
+    "keeps the header Add a tool button unavailable while the profile is %s",
+    async (status) => {
+      mockSync(status);
+      vi.mocked(useQuery).mockReturnValue(undefined);
+      render(<MyListings header={<h1>My listings</h1>} />);
+      const topButton = screen.getByRole("button", { name: "Add a tool" });
+
+      await userEvent.click(topButton);
+
+      expect(topButton).toHaveAttribute("aria-disabled", "true");
+      expect(screen.queryByRole("dialog", { name: "Add a tool" })).not.toBeInTheDocument();
+    },
+  );
+
   it("invites the user to list a first tool when there are none", () => {
     vi.mocked(useQuery).mockReturnValue([]);
 
@@ -77,6 +94,7 @@ describe("MyListings", () => {
       throw new Error("The header is not wrapped");
     }
     const topButton = within(headerRow).getByRole("button", { name: "Add a tool" });
+    expect(topButton).not.toHaveAttribute("aria-disabled");
 
     await userEvent.click(topButton);
 

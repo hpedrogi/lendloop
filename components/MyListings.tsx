@@ -27,8 +27,9 @@ type MyListingsProps = {
 
 export function MyListings({ header, children }: MyListingsProps) {
   const { status } = useUserSync();
+  const isSynced = status === "synced";
   // Skipped until the profile exists: listMyListings resolves the caller by it.
-  const listings = useQuery(api.tools.listMyListings, status === "synced" ? {} : "skip");
+  const listings = useQuery(api.tools.listMyListings, isSynced ? {} : "skip");
   const [openDialog, setOpenDialog] = useState<OpenDialog | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -48,10 +49,18 @@ export function MyListings({ header, children }: MyListingsProps) {
           reach without scrolling past every listing. */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         {header}
+        {/* Unavailable until the member is synced: before that the Convex
+            client may not be authenticated yet, and the form's photo upload
+            would fail as signed out. aria-disabled keeps the button focusable. */}
         <button
           type="button"
-          onClick={() => openFresh({ kind: "create" })}
-          className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-xs font-semibold tracking-wide text-on-primary uppercase transition hover:bg-primary-hover active:scale-95"
+          aria-disabled={!isSynced || undefined}
+          onClick={() => {
+            if (isSynced) {
+              openFresh({ kind: "create" });
+            }
+          }}
+          className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-xs font-semibold tracking-wide text-on-primary uppercase transition hover:bg-primary-hover active:scale-95 aria-disabled:cursor-wait aria-disabled:opacity-60 aria-disabled:active:scale-100"
         >
           <PlusIcon />
           Add a tool
