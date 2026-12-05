@@ -177,18 +177,43 @@ done
 ```
 
 The workflows keep fixed ids, so each one's `settings.errorWorkflow` still points at the error
-handler after import.
+handler after import. Publish the error handler too: n8n 2.x refuses to run an unpublished one
+("is not active and cannot be executed").
+
+**Email (SMTP).** Both workflows send real emails through n8n's Send Email node:
+
+1. Set `MAIL_FROM` (e.g. `LendLoop <you@gmail.com>`) and `APP_URL` (`http://localhost:3000`) in
+   `n8n/.env` and run `docker compose up -d` again so n8n reads them. The sender lives there, never
+   in the workflow JSON.
+2. In the editor, **Credentials → Add credential → SMTP**, named **LendLoop SMTP**. With Gmail:
+   host `smtp.gmail.com`, port `465`, SSL/TLS on, user = your address, password = an
+   [app password](https://myaccount.google.com/apppasswords) (needs 2-step verification; your
+   normal password does not work). Any SMTP provider works the same way (Resend, Brevo, SES).
+3. Open each workflow, select that credential in its **Send email** node, and publish again.
+   The export references the credential only by id and name (`LLSmtpCredential` / "LendLoop
+   SMTP"), and a credential created in the editor gets a new id. Because the names match, the node
+   can look already set while still pointing at the missing id, and publishing then fails with
+   _Credential "LendLoop SMTP" no longer exists_: open the dropdown and pick the credential again.
+
+Addresses on domains reserved for testing (RFC 2606 / 6761: `.test`, `.example`, `.invalid`,
+`.localhost`, `example.com/.net/.org`) never reach SMTP: an **Is test address?** node routes them to
+a log-only step (`notification_skipped` / `reminder_skipped`, ids only). The seed users and the
+`convex-test` factories use `@example.test`, so demo data never bounces off a real server; sign in
+with your own account to receive the emails.
 
 **Try it:**
 
-- **Request notification:** request, approve, decline or return a loan in the app. Then
-  `docker compose logs -f n8n` shows `notification_sent`, the execution list in the editor holds
-  the full mock message, and Convex records the outcome (`npx convex data automationEvents`).
+- **Request notification:** with two real accounts (yours and a second one), request, approve,
+  decline or return a loan. The other party gets the email, the execution list in the editor holds
+  the message, and Convex records the outcome (`npx convex data automationEvents`). With a seed user
+  on either side, `docker compose logs -f n8n` shows `notification_skipped` instead.
 - **Loan reminders:** `npx convex run seed:seedDemoData` creates an overdue loan. Open
   "LendLoop · Loan reminders" and click **Execute workflow** (the "Run now" trigger), or run it
   from the CLI. The CLI needs a free task-broker port because the server already holds the default:
   `docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=LLOverdueRemind1`.
-  Running it again the same day sends nothing: reminded loans drop out of the list. The lender
+  The seeded loans belong to `@example.test` users, so they are logged as `reminder_skipped`; a
+  loan borrowed by your own account gets a real email. Running it again the same day sends
+  nothing: reminded loans drop out of the list. The lender
   sees each step land in **My listings → Currently lent**, and the borrower gets a bell entry.
 - **Error workflow:** any failing node writes an `n8n_workflow_failed` line to the n8n logs.
 
@@ -206,6 +231,8 @@ handler after import.
 | `N8N_WEBHOOK_SECRET`                | Convex env + `n8n/.env` | HMAC secret, Convex → n8n                   |
 | `CONVEX_INBOUND_SECRET`             | Convex env + `n8n/.env` | HMAC secret, n8n → Convex                   |
 | `CONVEX_SITE_URL`                   | `n8n/.env`              | Where n8n reaches the Convex HTTP actions   |
+| `MAIL_FROM`                         | `n8n/.env`              | Sender of notification and reminder emails  |
+| `APP_URL`                           | `n8n/.env`              | App URL the email buttons link to           |
 | `POSTGRES_*`, `DB_POSTGRESDB_*`     | `n8n/.env`              | n8n database                                |
 | `N8N_ENCRYPTION_KEY`                | `n8n/.env`              | Encrypts credentials stored by n8n          |
 
@@ -213,12 +240,16 @@ The three Convex variables are declared (optional, typed) in `convex/convex.conf
 are set, the integration fails closed: notifications are recorded as `failed` and the HTTP
 endpoints answer `401`.
 
-Secrets never live in code, tests or exported workflow JSON. n8n's Code nodes read them with
+SMTP host, user and password are an n8n credential (encrypted with `N8N_ENCRYPTION_KEY`), not an
+environment variable. Secrets never live in code, tests or exported workflow JSON. n8n's Code nodes read them with
 `$env` from `n8n/.env` (`N8N_BLOCK_ENV_ACCESS_IN_NODE=false` in `docker-compose.yml`), because a
 secret typed into a node field would be exported with the workflow. A test
 (`n8n/workflows.test.ts`) fails the build if an exported workflow contains anything that looks like
-a secret, lacks `settings.errorWorkflow`, has an HTTP node without 3 retries, or lets a webhook
-reach any node before the signature check.
+a secret or a literal email address, lacks `settings.errorWorkflow`, has an HTTP node without 3
+retries, or lets a webhook reach any node before the signature check. It also checks the email
+path: SMTP only from a credential, sender from `MAIL_FROM`, Send Email reachable only through the
+test-address guard (whose regex it runs against reserved and real addresses), and the retry and
+error-output rules below.
 
 ## Architecture
 
@@ -228,7 +259,7 @@ flowchart LR
   Browser -- "queries/mutations + Clerk JWT" --> Convex
   Convex -- "signed webhook (HMAC)" --> n8n
   n8n -- "signed HTTP call (HMAC)" --> Convex
-  n8n --> Notify["Email / Discord / log"]
+  n8n --> Notify["Email (SMTP) / log for test addresses"]
 ```
 
 - **Next.js** renders the UI. `proxy.ts` only routes visitors: signed-out users are kept out of the
@@ -296,9 +327,19 @@ and a failing webhook can never roll back the user's action. The lender hears ab
 the borrower about everything else (`NOTIFICATION_RECIPIENT_BY_STATUS`). The payload carries the
 event name, idempotency key, loan id, status, tool name, dates and the recipient's role, name and
 email — nothing else. The workflow verifies the signature on the **raw body** before any other
-node, answers `401` to anything unsigned or older than 5 minutes, builds the message and "sends" it
-(mock: the full message stays in the execution data; the log line carries only ids). Swapping the
-mock node for an Email or Discord node is the only change needed to deliver for real.
+node, answers `401` to anything unsigned or older than 5 minutes, builds the message and emails it to
+the recipient. **Build message** writes only the content (subject, heading, paragraphs, a
+tool/dates panel and a button to the right screen); **Render email**, the same code in both
+workflows, lays it out as a table-based HTML email in the app's colors with inline styles (what
+Gmail and Outlook render), plus a plain-text alternative, with no n8n footer. Tool and member names
+are typed by users, so every value is HTML-escaped, and the button can only point at `APP_URL` plus
+one of three fixed app paths. A test runs both nodes' code to check the content for every status,
+the escaping and the link rules. The Send Email node retries 3 times, 5 s apart; if
+SMTP still fails, the execution fails, the webhook answers `500` and the error workflow logs it,
+so Convex retries and finally records `failed` (below). One message per execution means a retry
+never re-sends to anyone else. If the email goes out but the `200` is lost, Convex retries and the
+recipient can get it twice: deduplicating on the idempotency key inside n8n is left for production
+(`docs/PRODUCTION.md`).
 
 **Delivery and retries (Convex side).** 2xx is recorded as `sent`. Network errors, 5xx and 429 are
 retried by the action rescheduling itself (`NOTIFICATION_MAX_ATTEMPTS` = 3, delays in
@@ -327,9 +368,11 @@ the next run catches up with the **current** reminder only, so a late borrower g
 not a burst of the missed ones. Candidates are read from `loans` on every run, so nothing is
 queued while n8n is down.
 
-Each reminder is written back with `POST /automation/events`. A failing reminder goes down the
-node's error output and is written back as `failed` instead of stopping the batch, and it stays in
-the list, so the next run retries it. A later `sent` upgrades the record; a late `failed` never
+Each reminder is emailed to the borrower and written back with `POST /automation/events`. A
+reminder that cannot be built or emailed goes down the node's error output and is written back as
+`failed` instead of stopping the batch, and it stays in the list, so the next run (or **Run now**)
+retries it. The Send Email node has no node-level retry on purpose: n8n retries a node by running
+it again for **every** item, which would email the borrowers already reached a second time. A later `sent` upgrades the record; a late `failed` never
 hides a delivered reminder. The write-back accepts only reminder types, and the key's day must be
 one the loan's schedule produces (`isReminderDateFor`), otherwise `404`. The first write-back for a
 key also puts a bell notification in the borrower's in-app list, so they hear about it in the app
@@ -481,9 +524,49 @@ Decisions taken so far:
 | `npm run dev:convex`    | Convex dev deployment + codegen (watch)     |
 | `npm test`              | All Vitest projects (Convex, UI, workflows) |
 | `npm run test:coverage` | Tests with V8 coverage                      |
+| `npm run test:e2e`      | Playwright journeys (see below)             |
 | `npm run typecheck`     | Next route types + `tsc --noEmit`           |
 | `npm run lint`          | ESLint                                      |
 | `npm run format:check`  | Prettier                                    |
+
+## End-to-end tests (Playwright)
+
+Five journeys in `e2e/` drive the real stack (Clerk, Next.js, Convex) in Chromium:
+
+| Spec                     | Journey                                                                  |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `public.spec.ts`         | Signed out: landing, public catalog, sign-in button; `/tools` redirects  |
+| `listing.spec.ts`        | A member lists a tool with a photo; a neighbor sees it as available      |
+| `loan-lifecycle.spec.ts` | Request → approve → mark returned (with rating) → available again        |
+| `rbac.spec.ts`           | No admin link or admin tools for a member; no request button on own tool |
+| `admin.spec.ts`          | An admin removes another member's listing; it leaves the catalog         |
+
+**Run them** with the local stack already up (`npm run dev:convex` and `npm run dev`); Playwright
+reuses the dev server instead of building, so hot reload keeps working:
+
+```bash
+npx playwright install chromium   # once
+npm run test:e2e                  # report: npx playwright show-report
+```
+
+**Accounts.** The setup creates three Clerk users in the **development** instance through the
+Backend API (`CLERK_SECRET_KEY` from `.env.local`; a live `sk_live_` key is refused):
+`e2e-lender`, `e2e-borrower` and `e2e-admin`, all `+clerk_test@example.com`. Each test signs in
+with a one-time sign-in token and Clerk's testing token (`@clerk/testing`), so there is no password
+or email code. The admin role is granted the way a real admin gets it, with
+`npx convex run users:setRole`. `example.com` is reserved (RFC 2606) and skipped by n8n's
+test-address guard, so the journeys never send a real email.
+
+**Data.** Tool names carry a per-run suffix (`E2E Ladder mx9…`), so journeys never collide with each
+other or with your own data. The teardown runs `seed:clearE2eData` (the accounts' tools and their
+photos, loans, automation history and bell entries) and deletes the Clerk users; the setup does the
+same first, in case an earlier run crashed. `clearE2eData` only touches members whose email ends in
+the E2E suffix, so a wrong id can never delete a real member.
+
+**Why a fresh sign-in per test.** Reusing a saved `storageState` kept Clerk signed in but lost the
+Convex token on its first refresh in a dev instance, so every test signs in again (about two
+seconds). The `[Clerk Testing] FAPI request failed … Test ended` lines in the output are token
+refreshes cut off when a test closes its page, not failures.
 
 ## Production
 

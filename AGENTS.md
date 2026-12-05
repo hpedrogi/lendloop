@@ -179,7 +179,7 @@ npm run typecheck
 npm run format:check
 npm test                       # Vitest (Convex + components + workflow lint)
 npm run test:coverage
-npm run test:e2e               # Playwright (added with the first E2E journey)
+npm run test:e2e               # Playwright (needs dev + dev:convex running)
 ```
 
 ## 8. Tests
