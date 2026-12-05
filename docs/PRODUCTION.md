@@ -27,8 +27,15 @@ What would change before real neighbors use LendLoop. This note grows as feature
 
 - Error tracking (e.g. Sentry) on Next.js and Convex actions.
 - Alerts on the n8n error workflow, not only logs (e.g. a Slack/Discord node in the error handler).
-- Replace the mock notification nodes with a real provider (Email/SMTP or a transactional email
-  API), with its own credential in n8n.
+- Send from a transactional email provider (SES, Postmark, Resend) on a domain with SPF, DKIM
+  and DMARC instead of a personal Gmail account, and handle bounces and complaints (stop emailing
+  addresses that hard-bounce).
+- Deduplicate request notifications inside n8n on the idempotency key (e.g. a Redis or Postgres
+  lookup before Send Email), so a Convex retry after a lost `200` cannot email someone twice.
+- Send reminders through a per-item loop with its own retry, instead of relying on the next run,
+  once volume makes a one-day delay for a failed reminder unacceptable.
+- Add a timeout to the Convex → n8n `fetch` so a hanging SMTP server cannot keep the action
+  waiting.
 - Alerts on top of the admin automation health panel (it only shows failures to whoever opens
   it), plus a "resend" action for notifications that failed for good.
 - Use `@convex-dev/workpool` for outbound calls if notification volume grows, for bounded

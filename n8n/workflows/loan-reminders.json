@@ -91,30 +91,15 @@
     },
     {
       "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "// Mock reminder, one per item. Errors go to the error output so a single\n// failing reminder is written back as \"failed\" instead of stopping the batch.\nconst reminder = $json;\nconst name = reminder.borrower.name;\nconst messages = {\n  loan_started_reminder: {\n    subject: `Your loan of the ${reminder.toolName} has started`,\n    text: `Hi ${name}, your loan of the ${reminder.toolName} starts on ${reminder.startDate}. Please return it to its owner by ${reminder.endDate}.`,\n  },\n  due_soon_reminder: {\n    subject: `Reminder: the ${reminder.toolName} is due back soon`,\n    text: `Hi ${name}, the ${reminder.toolName} you borrowed is due back on ${reminder.endDate}. Please arrange the return with its owner.`,\n  },\n  overdue_reminder: {\n    subject: `Please return the ${reminder.toolName}`,\n    text: `Hi ${name}, the ${reminder.toolName} was due back on ${reminder.endDate} (${reminder.daysPastDue} day(s) ago). Please return it to its owner.`,\n  },\n};\nconst message = messages[reminder.type];\nif (!message) {\n  throw new Error(`Unknown reminder type: ${reminder.type}`);\n}\n// The log line carries ids only, never the borrower's contact.\nconsole.log(JSON.stringify({ event: 'reminder_sent', channel: 'mock', type: reminder.type, loanId: reminder.loanId }));\nreturn {\n  json: {\n    loanId: reminder.loanId,\n    type: reminder.type,\n    idempotencyKey: reminder.idempotencyKey,\n    status: 'sent',\n    message: { to: reminder.borrower, ...message },\n  },\n};\n"
-      },
-      "id": "77b8fa88-9002-5a7a-817e-e1b8b2604cfa",
-      "name": "Send reminder (mock)",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        880,
-        0
-      ],
-      "onError": "continueErrorOutput"
-    },
-    {
-      "parameters": {
-        "jsCode": "return $input.all().map(({ json }) => ({\n  json: { loanId: json.loanId, type: json.type, idempotencyKey: json.idempotencyKey, status: 'failed' },\n}));\n"
+        "jsCode": "// Reached from a reminder that could not be built, rendered or emailed.\n// The status comes from the original reminder through n8n's item pairing:\n// the email node's own output only carries the SMTP response.\nreturn $input.all().map((_, index) => {\n  const reminder = $('One item per reminder').itemMatching(index).json;\n  return {\n    json: {\n      loanId: reminder.loanId,\n      type: reminder.type,\n      idempotencyKey: reminder.idempotencyKey,\n      status: 'failed',\n    },\n  };\n});\n"
       },
       "id": "3c13ba94-d399-50e2-b3af-7eeb57f85322",
       "name": "Mark as failed",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1100,
-        160
+        1760,
+        240
       ]
     },
     {
@@ -126,7 +111,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1320,
+        1980,
         0
       ]
     },
@@ -158,12 +143,129 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1540,
+        2200,
         0
       ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// One message per reminder; Render email lays it out. Errors (an unknown\n// type) go to the error output, so a single bad reminder is written back as\n// \"failed\" instead of stopping the batch.\nconst reminder = $json;\nconst formatDate = (isoDate) =>\n  new Date(`${isoDate}T00:00:00Z`).toLocaleDateString('en-US', {\n    month: 'short',\n    day: 'numeric',\n    year: 'numeric',\n    timeZone: 'UTC',\n  });\nconst tool = reminder.toolName;\nconst viewLoan = { label: 'View my loan', path: '/requests' };\nconst messages = {\n  loan_started_reminder: {\n    subject: `Your loan of the ${tool} has started`,\n    heading: 'Your loan has started',\n    paragraphs: [`Your loan of the ${tool} has started.`, 'Please return it to its owner by the due date below.'],\n  },\n  due_soon_reminder: {\n    subject: `Reminder: the ${tool} is due back soon`,\n    heading: 'Due back soon',\n    paragraphs: [`The ${tool} you borrowed is due back soon.`, 'Please arrange the return with its owner.'],\n  },\n  overdue_reminder: {\n    subject: `Please return the ${tool}`,\n    heading: 'This loan is overdue',\n    paragraphs: [`The ${tool} was due back ${reminder.daysPastDue} day(s) ago.`, 'Please return it to its owner as soon as you can.'],\n  },\n};\nconst message = messages[reminder.type];\nif (!message) {\n  throw new Error(`Unknown reminder type: ${reminder.type}`);\n}\nconst details = [\n  { label: 'Tool', value: tool },\n  { label: 'Due back', value: formatDate(reminder.endDate) },\n];\nif (reminder.type === 'overdue_reminder') {\n  details.push({ label: 'Days late', value: String(reminder.daysPastDue) });\n}\nreturn {\n  json: {\n    loanId: reminder.loanId,\n    type: reminder.type,\n    idempotencyKey: reminder.idempotencyKey,\n    to: reminder.borrower,\n    ...message,\n    details,\n    action: viewLoan,\n  },\n};\n"
+      },
+      "id": "b42a49e7-fa03-5d75-a6ed-a76c11749ead",
+      "name": "Build reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9cc2b45b-dbc9-5200-8106-801e4da069d0",
+              "leftValue": "={{ String($json.to.email ?? '').toLowerCase() }}",
+              "rightValue": "[@.](test|example|invalid|localhost)$|[@.]example\\.(com|net|org)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f2886ee0-b493-5fd9-899c-a7396eca7ae7",
+      "name": "Is test address?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Addresses on domains reserved for testing (seed users, convex-test\n// factories) would only bounce, so they stop here and are written back as\n// sent, like the logged mock channel. The log line carries ids only.\nreturn $input.all().map(({ json }) => {\n  console.log(JSON.stringify({\n    event: 'reminder_skipped',\n    reason: 'test_address',\n    type: json.type,\n    loanId: json.loanId,\n  }));\n  return {\n    json: { loanId: json.loanId, type: json.type, idempotencyKey: json.idempotencyKey, status: 'sent' },\n  };\n});\n"
+      },
+      "id": "12b11780-b019-58ee-8095-3358c1ab73f9",
+      "name": "Skip email (test address)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.MAIL_FROM }}",
+        "toEmail": "={{ $json.to.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.text }}",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "6b0b4b7b-c3ca-5500-a78f-9185137e71ad",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        80
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "LLSmtpCredential",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reached once the SMTP server accepted the email.\n// The status comes from the original reminder through n8n's item pairing:\n// the email node's own output only carries the SMTP response.\nreturn $input.all().map((_, index) => {\n  const reminder = $('One item per reminder').itemMatching(index).json;\n  return {\n    json: {\n      loanId: reminder.loanId,\n      type: reminder.type,\n      idempotencyKey: reminder.idempotencyKey,\n      status: 'sent',\n    },\n  };\n});\n"
+      },
+      "id": "94c98766-91db-5cfc-ba35-9b9d7855118b",
+      "name": "Mark as sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Lays out one email from the content the Build node wrote. The same code runs\n// in both workflows (a test keeps the copies identical). Inline styles and\n// tables, because email clients ignore stylesheets and most of modern CSS.\nconst BRAND = {\n  canvas: '#f1f5f9',\n  card: '#ffffff',\n  panel: '#f8fafc',\n  line: '#e2e8f0',\n  ink: '#0f172a',\n  inkMuted: '#334155',\n  inkSubtle: '#64748b',\n  hero: '#0d2122',\n  onHeroSubtle: '#94a3b8',\n  primary: '#0f766e',\n  onPrimary: '#ffffff',\n};\nconst SANS = \"-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif\";\nconst SERIF = \"Georgia, 'Times New Roman', serif\";\n// The button may only open these app screens: the path comes from our own\n// Build node, but a fixed list keeps any slip from becoming an open link.\nconst ALLOWED_PATHS = ['/tools', '/requests', '/incoming'];\n\n// Tool and member names are typed by users, so every value is escaped\n// before it reaches the HTML.\nconst escapeHtml = (value) =>\n  String(value).replace(/[&<>\"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[char]);\n\nconst appUrl = String($env.APP_URL ?? '').replace(/\\/+$/, '');\nif (!/^https?:\\/\\/[^\\s/]+/.test(appUrl)) {\n  throw new Error('APP_URL must be an http(s) URL');\n}\n\nconst message = $json;\nif (!ALLOWED_PATHS.includes(message.action.path)) {\n  throw new Error('Email action path is not an app screen');\n}\nconst actionUrl = `${appUrl}${message.action.path}`;\nconst greeting = `Hi ${message.to.name},`;\nconst footer = 'This is an automated message from LendLoop. Please do not reply to this email.';\n\nconst paragraph = (text) =>\n  `<p style=\"margin:0 0 16px;font-family:${SANS};font-size:16px;line-height:24px;color:${BRAND.inkMuted};\">${escapeHtml(text)}</p>`;\nconst detailRows = message.details\n  .map(\n    ({ label, value }) => `<tr>\n<td style=\"padding:6px 0;font-family:${SANS};font-size:13px;line-height:20px;color:${BRAND.inkSubtle};width:120px;vertical-align:top;\">${escapeHtml(label)}</td>\n<td style=\"padding:6px 0;font-family:${SANS};font-size:15px;line-height:20px;font-weight:600;color:${BRAND.ink};\">${escapeHtml(value)}</td>\n</tr>`,\n  )\n  .join('');\n\nconst html = `<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light\">\n<title>${escapeHtml(message.subject)}</title>\n</head>\n<body style=\"margin:0;padding:0;background-color:${BRAND.canvas};\">\n<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;\">${escapeHtml(message.paragraphs[0] ?? '')}</div>\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color:${BRAND.canvas};\">\n<tr><td align=\"center\" style=\"padding:32px 16px;\">\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px;\">\n<tr><td style=\"background-color:${BRAND.hero};border-radius:12px 12px 0 0;padding:24px 32px;\">\n<div style=\"font-family:${SERIF};font-size:28px;line-height:32px;font-style:italic;color:#ffffff;\">LendLoop</div>\n<div style=\"padding-top:4px;font-family:${SANS};font-size:13px;line-height:18px;color:${BRAND.onHeroSubtle};\">Borrow from your neighbors</div>\n</td></tr>\n<tr><td style=\"background-color:${BRAND.card};border:1px solid ${BRAND.line};border-top:0;border-radius:0 0 12px 12px;padding:32px;\">\n<h1 style=\"margin:0 0 20px;font-family:${SANS};font-size:22px;line-height:30px;font-weight:600;color:${BRAND.ink};\">${escapeHtml(message.heading)}</h1>\n${paragraph(greeting)}\n${message.paragraphs.map(paragraph).join('\\n')}\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:8px 0 28px;background-color:${BRAND.panel};border:1px solid ${BRAND.line};border-radius:8px;\">\n<tr><td style=\"padding:12px 20px;\">\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">${detailRows}</table>\n</td></tr>\n</table>\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>\n<td style=\"background-color:${BRAND.primary};border-radius:8px;\">\n<a href=\"${escapeHtml(actionUrl)}\" style=\"display:inline-block;padding:12px 24px;font-family:${SANS};font-size:15px;line-height:20px;font-weight:600;color:${BRAND.onPrimary};text-decoration:none;\">${escapeHtml(message.action.label)}</a>\n</td>\n</tr></table>\n</td></tr>\n<tr><td style=\"padding:24px 32px;text-align:center;font-family:${SANS};font-size:12px;line-height:18px;color:${BRAND.inkSubtle};\">${escapeHtml(footer)}</td></tr>\n</table>\n</td></tr>\n</table>\n</body>\n</html>`;\n\nconst text = [\n  message.heading,\n  greeting,\n  ...message.paragraphs,\n  message.details.map(({ label, value }) => `${label}: ${value}`).join('\\n'),\n  `${message.action.label}: ${actionUrl}`,\n  `--\\n${footer}`,\n].join('\\n\\n');\n\nreturn { json: { ...message, html, text } };\n"
+      },
+      "id": "267222ce-19a3-5f8a-aad0-46852434b083",
+      "name": "Render email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        80
+      ],
+      "onError": "continueErrorOutput"
     }
   ],
   "connections": {
@@ -215,25 +317,7 @@
       "main": [
         [
           {
-            "node": "Send reminder (mock)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Send reminder (mock)": {
-      "main": [
-        [
-          {
-            "node": "Sign write-back",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Mark as failed",
+            "node": "Build reminder",
             "type": "main",
             "index": 0
           }
@@ -256,6 +340,100 @@
         [
           {
             "node": "Write reminder status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build reminder": {
+      "main": [
+        [
+          {
+            "node": "Is test address?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is test address?": {
+      "main": [
+        [
+          {
+            "node": "Skip email (test address)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Render email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip email (test address)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [
+          {
+            "node": "Mark as sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as sent": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render email": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as failed",
             "type": "main",
             "index": 0
           }

@@ -1,6 +1,6 @@
 {
   "id": "LLRequestNotify1",
-  "name": "LendLoop \u00b7 Request notification",
+  "name": "LendLoop · Request notification",
   "nodes": [
     {
       "parameters": {
@@ -87,7 +87,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Turns the minimal payload into a message. The recipient's contact only\n// lives in this execution's data, like it would for a real email.\nconst n = $input.first().json.notification;\nconst dates = `${n.startDate} to ${n.endDate}`;\nconst messages = {\n  requested: {\n    subject: `New request to borrow your ${n.toolName}`,\n    text: `A neighbor asked to borrow your ${n.toolName} from ${dates}. Open Incoming requests in LendLoop to approve or decline.`,\n  },\n  approved: {\n    subject: `Your request for the ${n.toolName} was approved`,\n    text: `Good news: you can borrow the ${n.toolName} from ${dates}.`,\n  },\n  declined: {\n    subject: `Your request for the ${n.toolName} was declined`,\n    text: `The owner can't lend the ${n.toolName} from ${dates}. Other neighbors may have one.`,\n  },\n  returned: {\n    subject: `Thanks for returning the ${n.toolName}`,\n    text: `The owner confirmed the ${n.toolName} is back. Thanks for looking after it.`,\n  },\n  cancelled: {\n    subject: `Your request for the ${n.toolName} was cancelled`,\n    text: `The ${n.toolName} is no longer listed, so your request for ${dates} was cancelled.`,\n  },\n};\nconst message = messages[n.status];\nif (!message) {\n  throw new Error(`Unknown loan status: ${n.status}`);\n}\nreturn [{\n  json: {\n    loanId: n.loanId,\n    idempotencyKey: n.idempotencyKey,\n    status: n.status,\n    to: { name: n.recipient.name, email: n.recipient.email },\n    subject: message.subject,\n    text: `Hi ${n.recipient.name}, ${message.text}`,\n  },\n}];\n"
+        "jsCode": "// Turns the minimal payload into the email's content; Render email lays it\n// out. The recipient's contact only lives in this execution's data.\nconst n = $input.first().json.notification;\nconst formatDate = (isoDate) =>\n  new Date(`${isoDate}T00:00:00Z`).toLocaleDateString('en-US', {\n    month: 'short',\n    day: 'numeric',\n    year: 'numeric',\n    timeZone: 'UTC',\n  });\nconst dates = `${formatDate(n.startDate)} – ${formatDate(n.endDate)}`;\nconst browseTools = { label: 'Browse tools', path: '/tools' };\nconst messages = {\n  requested: {\n    subject: `New request to borrow your ${n.toolName}`,\n    heading: 'Someone wants to borrow your tool',\n    paragraphs: [`A neighbor asked to borrow your ${n.toolName}.`, 'Open Incoming requests in LendLoop to approve or decline it.'],\n    action: { label: 'Review the request', path: '/incoming' },\n  },\n  approved: {\n    subject: `Your request for the ${n.toolName} was approved`,\n    heading: 'Your request was approved',\n    paragraphs: [`Good news: you can borrow the ${n.toolName} for the dates below.`, 'Please return it to its owner by the last day.'],\n    action: { label: 'View my requests', path: '/requests' },\n  },\n  declined: {\n    subject: `Your request for the ${n.toolName} was declined`,\n    heading: 'Your request was declined',\n    paragraphs: [`The owner can't lend the ${n.toolName} on these dates.`, 'Other neighbors may have one you can borrow.'],\n    action: browseTools,\n  },\n  returned: {\n    subject: `Thanks for returning the ${n.toolName}`,\n    heading: 'Return confirmed',\n    paragraphs: [`The owner confirmed the ${n.toolName} is back.`, 'Thanks for looking after it.'],\n    action: browseTools,\n  },\n  cancelled: {\n    subject: `Your request for the ${n.toolName} was cancelled`,\n    heading: 'Your request was cancelled',\n    paragraphs: [`The ${n.toolName} is no longer listed, so your request was cancelled.`, 'Other neighbors may have one you can borrow.'],\n    action: browseTools,\n  },\n};\nconst message = messages[n.status];\nif (!message) {\n  throw new Error(`Unknown loan status: ${n.status}`);\n}\nreturn [{\n  json: {\n    loanId: n.loanId,\n    idempotencyKey: n.idempotencyKey,\n    status: n.status,\n    to: { name: n.recipient.name, email: n.recipient.email },\n    ...message,\n    details: [\n      { label: 'Tool', value: n.toolName },\n      { label: 'Dates', value: dates },\n    ],\n  },\n}];\n"
       },
       "id": "314f5921-53c9-57b4-ac20-8efe1565a5ae",
       "name": "Build message",
@@ -95,19 +95,6 @@
       "typeVersion": 2,
       "position": [
         660,
-        -80
-      ]
-    },
-    {
-      "parameters": {
-        "jsCode": "// Mock delivery: the full message stays in the execution data; the log line\n// carries ids only, never the recipient's contact. Swap this node for an\n// Email or Discord node to deliver for real.\nconst message = $input.first().json;\nconsole.log(JSON.stringify({\n  event: 'notification_sent',\n  channel: 'mock',\n  loanId: message.loanId,\n  status: message.status,\n}));\nreturn [{ json: { ...message, channel: 'mock', sentAt: new Date().toISOString() } }];\n"
-      },
-      "id": "95828103-2ce7-5770-9a27-fd218d7728d8",
-      "name": "Send notification (mock)",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        880,
         -80
       ]
     },
@@ -121,6 +108,96 @@
       "name": "Accept (200)",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
+      "position": [
+        1540,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3f99a4ef-70fb-58b8-8e53-f65c7c865256",
+              "leftValue": "={{ String($json.to.email ?? '').toLowerCase() }}",
+              "rightValue": "[@.](test|example|invalid|localhost)$|[@.]example\\.(com|net|org)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2f1af345-e389-5efd-a1f7-8a7b8373157f",
+      "name": "Is test address?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Addresses on domains reserved for testing (seed users, convex-test\n// factories) would only bounce, so they stop here. The log line carries ids\n// only, and the webhook still answers 200, like a delivered message.\nconst message = $input.first().json;\nconsole.log(JSON.stringify({\n  event: 'notification_skipped',\n  reason: 'test_address',\n  loanId: message.loanId,\n  status: message.status,\n}));\nreturn [{ json: { loanId: message.loanId, status: message.status, skipped: true } }];\n"
+      },
+      "id": "857948af-2548-5e17-b3b0-701ce960b6f7",
+      "name": "Skip email (test address)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.MAIL_FROM }}",
+        "toEmail": "={{ $json.to.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.text }}",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "29958174-09f8-5775-ac65-7133651a46ea",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        -80
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "LLSmtpCredential",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Lays out one email from the content the Build node wrote. The same code runs\n// in both workflows (a test keeps the copies identical). Inline styles and\n// tables, because email clients ignore stylesheets and most of modern CSS.\nconst BRAND = {\n  canvas: '#f1f5f9',\n  card: '#ffffff',\n  panel: '#f8fafc',\n  line: '#e2e8f0',\n  ink: '#0f172a',\n  inkMuted: '#334155',\n  inkSubtle: '#64748b',\n  hero: '#0d2122',\n  onHeroSubtle: '#94a3b8',\n  primary: '#0f766e',\n  onPrimary: '#ffffff',\n};\nconst SANS = \"-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif\";\nconst SERIF = \"Georgia, 'Times New Roman', serif\";\n// The button may only open these app screens: the path comes from our own\n// Build node, but a fixed list keeps any slip from becoming an open link.\nconst ALLOWED_PATHS = ['/tools', '/requests', '/incoming'];\n\n// Tool and member names are typed by users, so every value is escaped\n// before it reaches the HTML.\nconst escapeHtml = (value) =>\n  String(value).replace(/[&<>\"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[char]);\n\nconst appUrl = String($env.APP_URL ?? '').replace(/\\/+$/, '');\nif (!/^https?:\\/\\/[^\\s/]+/.test(appUrl)) {\n  throw new Error('APP_URL must be an http(s) URL');\n}\n\nconst message = $json;\nif (!ALLOWED_PATHS.includes(message.action.path)) {\n  throw new Error('Email action path is not an app screen');\n}\nconst actionUrl = `${appUrl}${message.action.path}`;\nconst greeting = `Hi ${message.to.name},`;\nconst footer = 'This is an automated message from LendLoop. Please do not reply to this email.';\n\nconst paragraph = (text) =>\n  `<p style=\"margin:0 0 16px;font-family:${SANS};font-size:16px;line-height:24px;color:${BRAND.inkMuted};\">${escapeHtml(text)}</p>`;\nconst detailRows = message.details\n  .map(\n    ({ label, value }) => `<tr>\n<td style=\"padding:6px 0;font-family:${SANS};font-size:13px;line-height:20px;color:${BRAND.inkSubtle};width:120px;vertical-align:top;\">${escapeHtml(label)}</td>\n<td style=\"padding:6px 0;font-family:${SANS};font-size:15px;line-height:20px;font-weight:600;color:${BRAND.ink};\">${escapeHtml(value)}</td>\n</tr>`,\n  )\n  .join('');\n\nconst html = `<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light\">\n<title>${escapeHtml(message.subject)}</title>\n</head>\n<body style=\"margin:0;padding:0;background-color:${BRAND.canvas};\">\n<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;\">${escapeHtml(message.paragraphs[0] ?? '')}</div>\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color:${BRAND.canvas};\">\n<tr><td align=\"center\" style=\"padding:32px 16px;\">\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px;\">\n<tr><td style=\"background-color:${BRAND.hero};border-radius:12px 12px 0 0;padding:24px 32px;\">\n<div style=\"font-family:${SERIF};font-size:28px;line-height:32px;font-style:italic;color:#ffffff;\">LendLoop</div>\n<div style=\"padding-top:4px;font-family:${SANS};font-size:13px;line-height:18px;color:${BRAND.onHeroSubtle};\">Borrow from your neighbors</div>\n</td></tr>\n<tr><td style=\"background-color:${BRAND.card};border:1px solid ${BRAND.line};border-top:0;border-radius:0 0 12px 12px;padding:32px;\">\n<h1 style=\"margin:0 0 20px;font-family:${SANS};font-size:22px;line-height:30px;font-weight:600;color:${BRAND.ink};\">${escapeHtml(message.heading)}</h1>\n${paragraph(greeting)}\n${message.paragraphs.map(paragraph).join('\\n')}\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:8px 0 28px;background-color:${BRAND.panel};border:1px solid ${BRAND.line};border-radius:8px;\">\n<tr><td style=\"padding:12px 20px;\">\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">${detailRows}</table>\n</td></tr>\n</table>\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>\n<td style=\"background-color:${BRAND.primary};border-radius:8px;\">\n<a href=\"${escapeHtml(actionUrl)}\" style=\"display:inline-block;padding:12px 24px;font-family:${SANS};font-size:15px;line-height:20px;font-weight:600;color:${BRAND.onPrimary};text-decoration:none;\">${escapeHtml(message.action.label)}</a>\n</td>\n</tr></table>\n</td></tr>\n<tr><td style=\"padding:24px 32px;text-align:center;font-family:${SANS};font-size:12px;line-height:18px;color:${BRAND.inkSubtle};\">${escapeHtml(footer)}</td></tr>\n</table>\n</td></tr>\n</table>\n</body>\n</html>`;\n\nconst text = [\n  message.heading,\n  greeting,\n  ...message.paragraphs,\n  message.details.map(({ label, value }) => `${label}: ${value}`).join('\\n'),\n  `${message.action.label}: ${actionUrl}`,\n  `--\\n${footer}`,\n].join('\\n\\n');\n\nreturn { json: { ...message, html, text } };\n"
+      },
+      "id": "a13fd34a-18f7-5572-b607-aad198351cd5",
+      "name": "Render email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         1100,
         -80
@@ -172,18 +249,58 @@
       "main": [
         [
           {
-            "node": "Send notification (mock)",
+            "node": "Is test address?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Send notification (mock)": {
+    "Is test address?": {
+      "main": [
+        [
+          {
+            "node": "Skip email (test address)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Render email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip email (test address)": {
       "main": [
         [
           {
             "node": "Accept (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [
+          {
+            "node": "Accept (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render email": {
+      "main": [
+        [
+          {
+            "node": "Send email",
             "type": "main",
             "index": 0
           }
